@@ -61,31 +61,6 @@ def test_the_scan_keeps_the_older_copies_it_passes_over(tmp_path):
     assert sorted(x['date'] or '' for x in newest['older']) == ['', '2024-01-01']
 
 
-def test_only_strictly_older_copies_count(tmp_path):
-    # the same date twice cannot say which one to keep, so neither is offered for removal
-    make(tmp_path, '111 A 2025-06-01.pdf', '111 A renamed 2025-06-01.pdf', '111 A.pdf')
-    existing = shared.scan_downloaded_works(str(tmp_path), ['PDF'])
-
-    older = shared.older_copies(existing, {'111'}, ['PDF'])
-
-    assert [x['file'] for x in older] == ['111 A.pdf']
-
-
-def test_only_the_runs_own_works_are_looked_at(tmp_path):
-    make(tmp_path, '111 A 2024-01-01.pdf', '111 A 2025-06-01.pdf',
-         '222 B 2024-01-01.pdf', '222 B 2025-06-01.pdf')
-    existing = shared.scan_downloaded_works(str(tmp_path), ['PDF'])
-
-    older = shared.older_copies(existing, {'111'}, ['PDF'])
-
-    assert [(x['id'], x['file'], x['keeping']) for x in older] == [
-        ('111', '111 A 2024-01-01.pdf', '111 A 2025-06-01.pdf')]
-
-
-def test_different_formats_of_a_work_are_not_duplicates(tmp_path):
-    make(tmp_path, '111 A 2024-01-01.pdf', '111 A 2025-06-01.html')
-    existing = shared.scan_downloaded_works(str(tmp_path), ['PDF', 'HTML'])
-    assert shared.older_copies(existing, {'111'}, ['PDF', 'HTML']) == []
 
 # endregion
 
@@ -125,9 +100,11 @@ def on_record(fileops: FileOps) -> dict:
 def settled(fileops: FileOps, job: server.Job) -> dict:
     """Mark the older copy for removal by hand - no run does so any more."""
     existing = shared.scan_downloaded_works(fileops.worksfolder, ['PDF'])
-    older = shared.older_copies(existing, {'111'}, ['PDF'])
-    for item in older: item['status'] = 'pending'
-    job.removals.extend(older)
+    newest = existing['111']['PDF']
+    job.removals.extend({'id': '111', 'filetype': 'PDF', 'path': copy['path'],
+                         'file': os.path.basename(copy['path']),
+                         'keeping': os.path.basename(newest['path']), 'status': 'pending'}
+                        for copy in newest.get('older') or [])
     if job.record: job.record.removals(job.removals)
     return existing
 

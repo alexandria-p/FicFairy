@@ -3,7 +3,6 @@
 import io
 import json
 import os
-import xml.etree.ElementTree as ET
 from unittest.mock import MagicMock
 
 import pytest
@@ -355,7 +354,7 @@ def test_a_stop_walks_away_from_a_request_ao3_has_not_answered_yet(mock_repo):
 
 
 def test_a_pause_walks_away_from_a_slow_request_and_asks_again_on_resume(mock_repo, capsys):
-    import threading, time
+    import threading
     first = threading.Event()
     mock_repo.pause_slice = 0.01
     state = {'held': False, 'calls': 0}
@@ -793,16 +792,6 @@ def test_get_soup_returns_beautifulsoup(mock_repo):
 
     assert isinstance(soup, BeautifulSoup)
     assert soup.find('p').text == 'hello'
-
-
-def test_get_xml_returns_element(mock_repo):
-    mock_repo.session.request.return_value = make_response(
-        status_code=200, text='<root><child/></root>')
-
-    xml = mock_repo.get_xml(AO3_URL)
-
-    assert isinstance(xml, ET.Element)
-    assert xml.tag == 'root'
 
 
 def test_get_book_returns_bytes(mock_repo):

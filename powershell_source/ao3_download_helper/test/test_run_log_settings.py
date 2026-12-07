@@ -6,7 +6,6 @@ choices sent with the run (`runLogMaxLines`, `trimOldRunLogs`), which come first
 
 import json
 import os
-from unittest.mock import MagicMock
 
 import pytest
 

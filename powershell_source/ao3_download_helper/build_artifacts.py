@@ -73,9 +73,6 @@ PROJECT_FILES = ['uv.lock']
 # with it: hatchling refuses to build when readme names a file that is not there.
 README_FIELD = 'readme = "README.md"'
 
-# the gui never stores a password, so the bundle should not offer the setting that would
-SAVE_PASSWORD_KEY = 'SavePassword'
-
 # left by older bundle layouts, cleared so a rebuild does not leave two of everything
 STALE = ['download_helper_scripts', 'ao3downloader', 'source_code', 'run-gui.ps1',
          'pyproject.toml', 'uv.lock', 'settings.ini', 'data.json']

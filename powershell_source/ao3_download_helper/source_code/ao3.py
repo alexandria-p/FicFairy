@@ -1,7 +1,6 @@
 """Download works from ao3."""
 
 import contextlib
-import datetime
 import os
 import re
 import sys
@@ -430,16 +429,6 @@ class Ao3:
             self.download_work(link, log, chapters)
         except exceptions.CancelledException:
             print(strings.INFO_CANCELLED)
-        except Exception as e:
-            self.log_error(log, e)
-
-
-    def update_series(self, link: str, visited: list[str]) -> None:
-
-        log = {}
-
-        try:
-            self.download_series(link, log, visited)
         except Exception as e:
             self.log_error(log, e)
 
@@ -1817,7 +1806,7 @@ class Ao3:
 
         # the works in each series are recorded in the series' own entry, not here - a
         # collection names the series, as it names works, and the index describes them
-        series_works = self.collection_series(slug, document.get('series_ids') or [])
+        self.collection_series(slug, document.get('series_ids') or [])
 
         if indexing_works:
             print(strings.AO3_INFO_COLLECTION_WORKS.format(
@@ -2344,22 +2333,6 @@ class Ao3:
                             title=record.get('title', ''))
             if index % 10 == 0 or index == len(records):
                 print(strings.AO3_INFO_METADATA_PROGRESS.format(str(index), str(len(records))))
-
-
-    def get_work_links(self, link: str, metadata: bool) -> dict[str, dict]:
-        
-        links_list = {}
-        visited_series = []
-
-        try:
-            self.get_work_links_recursive(links_list, link, visited_series, metadata)
-        except Exception as e:
-            print(strings.ERROR_LINKS_LIST)
-            self.log_error({'message': strings.ERROR_LINKS_LIST}, e)
-        except KeyboardInterrupt:
-            print(strings.INFO_LINKS_LIST_CANCELED)
-
-        return links_list
 
 
     def get_work_links_recursive(

@@ -5223,11 +5223,6 @@ def saved_skin_states(fileops: FileOps) -> dict[str, str]:
     return states
 
 
-def saved_skin_ids(fileops: FileOps) -> set[str]:
-    """The works with a skin saved, or noted as having none."""
-    return set(saved_skin_states(fileops))
-
-
 def skin_scope_takes(scope: str, state: str | None) -> bool:
     """Whether a work with this saved state (`saved_skin_states`) is in this scope."""
     return (scope == 'all' or (scope == 'unchecked' and state is None)

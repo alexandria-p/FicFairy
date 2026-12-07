@@ -5,21 +5,6 @@ import re
 from source_code import strings, naming
 
 
-def get_pinboard_url(api_token: str, date: datetime.datetime | None) -> str:
-    """
-    correctly formats a pinboard url to include an api token and (optionally) a timestamp, then returns it as a string
-    """
-
-    if date == None:
-        return strings.ALL_POSTS_URL.format(api_token)
-    else:
-        year = str(date.year)
-        month = str(date.month).zfill(2)
-        day = str(date.day).zfill(2)
-        timestamp = strings.TIMESTAMP_URL.format(year, month, day)
-        return strings.POSTS_FROM_DATE_URL.format(api_token, timestamp)
-
-
 def get_valid_filename(filename: list[str], maximum: int, suffix: str = '') -> str:
     """Create a valid filename path from a list of strings.
 
@@ -52,16 +37,6 @@ def get_valid_filepath(filename: str, maximum: int) -> str:
     valid_name = filename.translate({ord(i):None for i in strings.INVALID_FILENAME_CHARACTERS})
     if maximum == 0: return valid_name.strip()
     return valid_name[:maximum].strip()
-
-
-def normalize_path_input(folder: str) -> str:
-    """For file or folder path inputs. Strips enclosing quotes and leading and trailing whitespace."""
-    if not folder:
-        return folder
-    folder = folder.strip()
-    if len(folder) >= 2 and folder[0] == folder[-1] and folder[0] in ('"', "'"):
-        folder = folder[1:-1].strip()
-    return folder
 
 
 def get_date_stamp(text: str) -> str:
@@ -104,13 +79,6 @@ def get_listing_date(text: str) -> str:
     stamp = get_date_stamp(text)
     if not stamp: return text if isinstance(text, str) else ''
     return datetime.datetime.strptime(stamp, strings.DATE_STAMP_FORMAT).strftime('%d %b %Y')
-
-
-def get_date_suffix(text: str) -> str:
-    """The date stamp as it appears on the end of a file name, or nothing."""
-
-    stamp = get_date_stamp(text)
-    return ' ' + stamp if stamp else ''
 
 
 def get_direct_download_link(work_number: str, filetype: str) -> str:
@@ -281,14 +249,6 @@ def get_collection_name(link: str) -> str | None:
     return name if name and name.lower() != 'new' else None
 
 
-def is_collection(link: str) -> bool:
-    """
-    checks if a link is for a single ao3 collection
-    """
-
-    return get_collection_name(link) != None
-
-
 def is_work(link: str) -> bool:
     """
     checks if a link is for an ao3 work
@@ -422,20 +382,6 @@ def get_chapter_counts(text: str) -> tuple[int | None, int | None]:
     return get_count(parts[0]), get_count(parts[1])
 
 
-def get_total_chapters(text: str, index: int) -> str:
-    """
-    read characters after index until encountering a space.
-    """
-
-    totalchap = ''
-    for c in text[index+1:]:
-        if c.isspace():
-            break
-        else:
-            totalchap += c
-    return totalchap
-
-
 def get_current_chapters(text: str, index: int) -> str:
     """
     reverse text before index, then read characters from beginning of reversed text
@@ -489,19 +435,3 @@ def get_payload(username: str, password: str, token: str) -> dict[str, str]:
         'authenticity_token': token
     }
     return payload
-
-
-def get_unsuccessful_downloads(logs: list[dict]) -> list[str]:
-    """
-    checks the logs for any unsuccessful downloads
-    if these exist, the function returns a list of links to those works (otherwise it returns an empty list)
-    """
-
-    links = []
-    errors = filter(lambda x:'link' in x and 'success' in x and x['success'] == False, logs)
-    for error in errors:
-        link = error['link']
-        # check if the work link is already in the list
-        if link not in links: 
-            links.append(link)
-    return links

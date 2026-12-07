@@ -125,19 +125,19 @@ def test_the_reason_a_login_is_refused_never_repeats_the_password(key):
 
 
 def test_with_no_key_configured_the_login_arrives_as_it_always_has():
-    assert access.login_from({'username': ' Someone ', 'password': 'pw'}) == ('Someone', 'pw')
+    assert access.credentials_from({'username': ' Someone ', 'password': 'pw'})[:2] == ('Someone', 'pw')
 
 
 def test_with_a_key_configured_a_plain_login_is_refused(key, monkeypatch):
     # a page built without the public key would otherwise send the password in the clear
     monkeypatch.setenv(access.ENV_PRIVATE_KEY, pem(key))
     with pytest.raises(access.AccessError, match='encrypted'):
-        access.login_from({'username': 'Someone', 'password': 'pw'})
+        access.credentials_from({'username': 'Someone', 'password': 'pw'})
 
 
 def test_with_a_key_configured_a_sealed_login_is_opened(key, monkeypatch):
     monkeypatch.setenv(access.ENV_PRIVATE_KEY, pem(key))
-    assert access.login_from({'credentials': seal(key, nonce='from-body')}) == \
+    assert access.credentials_from({'credentials': seal(key, nonce='from-body')})[:2] == \
         ('Someone', 'a-password')
 
 

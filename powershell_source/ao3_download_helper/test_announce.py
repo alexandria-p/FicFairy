@@ -1,6 +1,5 @@
 """The release announcement: what is posted, that it always fits, and how each site is asked."""
 
-import pytest
 
 import announce
 

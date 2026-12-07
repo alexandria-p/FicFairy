@@ -11,8 +11,6 @@ from bs4 import BeautifulSoup, Tag
 import source_code.parse_soup as parse_soup
 from source_code import strings
 
-from test.conftest import ebook_fixtures
-
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), 'fixtures')
 EBOOK_DIR = os.path.join(FIXTURES_DIR, 'ebook')
@@ -785,123 +783,6 @@ def test_is_hidden_true(fixture_soup):
 
 def test_is_hidden_false(fixture_soup):
     assert parse_soup.is_hidden(fixture_soup('unlockedWork')) is False
-
-# endregion
-
-
-# region HTML format helpers
-
-@pytest.mark.parametrize('path', ebook_fixtures('23009290', '.html'),
-                         ids=_ids(ebook_fixtures('23009290', '.html')))
-def test_get_work_link_html_on_real_fixture(path):
-    link = parse_soup.get_work_link_html(_load_ebook_html(path))
-
-    assert link is not None
-    assert 'archiveofourown.org/works/' in link
-
-
-def test_get_work_link_html_returns_none_when_not_two_links():
-    html = (
-        '<div id="preface">'
-        '<p class="message">'
-        '<a href="https://archiveofourown.org/works/42">only</a>'
-        '</p></div>'
-    )
-    soup = BeautifulSoup(html, 'html.parser')
-
-    assert parse_soup.get_work_link_html(soup) is None
-
-
-@pytest.mark.parametrize('path', ebook_fixtures('23009290', '.html'),
-                         ids=_ids(ebook_fixtures('23009290', '.html')))
-def test_get_stats_html_on_real_fixture(path):
-    stats = parse_soup.get_stats_html(_load_ebook_html(path))
-
-    assert stats is not None
-    assert 'Chapters:' in stats
-
-
-def test_get_stats_html_returns_none_when_not_found():
-    html = (
-        '<div id="preface"><div class="meta"><dl class="tags">'
-        '<dd>Published: 2024</dd>'
-        '</dl></div></div>'
-    )
-    soup = BeautifulSoup(html, 'html.parser')
-
-    assert parse_soup.get_stats_html(soup) is None
-
-
-@pytest.mark.parametrize('path', ebook_fixtures('334557', '.html'),
-                         ids=_ids(ebook_fixtures('334557', '.html')))
-def test_get_series_html_on_work_in_series(path):
-    series = parse_soup.get_series_html(_load_ebook_html(path))
-
-    assert series
-    assert all('archiveofourown.org/series/' in s for s in series)
-
-
-@pytest.mark.parametrize('path', ebook_fixtures('23009290', '.html'),
-                         ids=_ids(ebook_fixtures('23009290', '.html')))
-def test_get_series_html_returns_empty_on_work_with_no_series(path):
-    assert parse_soup.get_series_html(_load_ebook_html(path)) == []
-
-# endregion
-
-
-# region MOBI format helpers
-
-@pytest.mark.parametrize('path', ebook_fixtures('23009290', '.mobi'),
-                         ids=_ids(ebook_fixtures('23009290', '.mobi')))
-def test_get_work_link_mobi_finds_archiveofourown_works_link(path):
-    with _extracted_mobi_soup(path) as soup:
-        link = parse_soup.get_work_link_mobi(soup)
-
-    assert link is not None
-    assert 'archiveofourown.org/works/' in link
-
-
-def test_get_work_link_mobi_returns_none_when_no_match():
-    soup = BeautifulSoup('<html><body></body></html>', 'html.parser')
-    assert parse_soup.get_work_link_mobi(soup) is None
-
-
-@pytest.mark.parametrize('path', ebook_fixtures('23009290', '.mobi'),
-                         ids=_ids(ebook_fixtures('23009290', '.mobi')))
-def test_get_stats_mobi_finds_blockquote_chapters(path):
-    with _extracted_mobi_soup(path) as soup:
-        stats = parse_soup.get_stats_mobi(soup)
-
-    assert stats is not None
-    assert 'Chapters:' in stats
-
-
-def test_get_stats_mobi_returns_none_when_missing():
-    soup = BeautifulSoup('<html><body></body></html>', 'html.parser')
-    assert parse_soup.get_stats_mobi(soup) is None
-
-
-@pytest.mark.parametrize('path', ebook_fixtures('334557', '.mobi'),
-                         ids=_ids(ebook_fixtures('334557', '.mobi')))
-def test_get_series_mobi_returns_series_from_work_in_series(path):
-    with _extracted_mobi_soup(path) as soup:
-        series = parse_soup.get_series_mobi(soup)
-
-    assert series
-    assert all('archiveofourown.org/series/' in s for s in series)
-
-
-@pytest.mark.parametrize('path', ebook_fixtures('23009290', '.mobi'),
-                         ids=_ids(ebook_fixtures('23009290', '.mobi')))
-def test_get_series_mobi_returns_empty_when_work_has_no_series(path):
-    # mobiTest.mobi is of a solo work with no series
-    with _extracted_mobi_soup(path) as soup:
-        assert parse_soup.get_series_mobi(soup) == []
-
-
-def test_get_series_mobi_returns_empty_when_label_missing():
-    soup = BeautifulSoup('<html><body></body></html>', 'html.parser')
-    assert parse_soup.get_series_mobi(soup) == []
 
 # endregion
 

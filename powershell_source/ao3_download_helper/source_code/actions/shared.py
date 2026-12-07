@@ -2,10 +2,9 @@ import datetime
 import os
 import traceback
 
-from source_code import exceptions, indexing, parse_text, strings
+from source_code import indexing, parse_text, strings
 from source_code.fileio import FileOps
 from source_code.storage import LocalStorage
-from source_code.repo import Repository
 
 
 def series() -> bool:
@@ -42,32 +41,8 @@ def images() -> bool:
     return images
 
 
-def links_only() -> bool:
-    print(strings.PROMPT_LINKS_ONLY)
-    return True if input() == strings.PROMPT_YES else False
-
-
-def write_links_file(fileops: FileOps, urls: list[str], prefix: str) -> str:
-    filename = f'{prefix}_{datetime.datetime.now().strftime("%m%d%Y%H%M%S")}.txt'
-    path = os.path.join(fileops.downloadfolder, filename)
-    with open(path, 'w') as f:
-        for url in urls:
-            f.write(url + '\n')
-    return path
-
-
 def metadata() -> bool:
     print(strings.AO3_PROMPT_METADATA)
-    return True if input() == strings.PROMPT_YES else False
-
-
-def metadata_work_dates() -> bool:
-    print(strings.AO3_PROMPT_METADATA_WORK_DATES)
-    return True if input() == strings.PROMPT_YES else False
-
-
-def ignorelist_check_deleted() -> bool:
-    print(strings.IGNORELIST_PROMPT_CHECK_DELETED)
     return True if input() == strings.PROMPT_YES else False
 
 
@@ -114,203 +89,6 @@ def ignored_links() -> list[str]:
     with open(strings.IGNORELIST_FILE_NAME, 'r', encoding='utf-8') as f:
         # a line is a link, optionally followed by '; ' and a comment
         return [line.split('; ', 1)[0].strip() for line in f if line.strip()]
-
-
-def pinboard_date() -> datetime.datetime | None:
-    print(strings.PINBOARD_PROMPT_DATE)
-    getdate = True if input() == strings.PROMPT_YES else False
-    if getdate:
-        date_format = 'mm/dd/yyyy'
-        print(strings.PINBOARD_PROMPT_ENTER_DATE.format(date_format))
-        inputdate = input()
-        date = datetime.datetime.strptime(inputdate, '%m/%d/%Y')
-    else:
-        date = None
-    return date
-
-
-def pinboard_exclude() -> bool:
-    print(strings.PINBOARD_PROMPT_INCLUDE_UNREAD)
-    exclude_toread = False if input() == strings.PROMPT_YES else True
-    return exclude_toread
-
-
-def api_token(fileops: FileOps) -> str:
-    return fileops.setting(
-            strings.PINBOARD_PROMPT_API_TOKEN, 
-            strings.SETTING_API_TOKEN)
-
-
-def links_file() -> str:
-    while True:
-        print(strings.AO3_PROMPT_FILE_INPUT)
-        path = parse_text.normalize_path_input(input())
-        if os.path.exists(path):
-            break
-        else:
-            print(strings.INFO_NO_FILE.format(path))
-    return path
-
-
-def redownload_folder() -> str:
-    while True:
-        print(strings.REDOWNLOAD_PROMPT_FOLDER)
-        folder = parse_text.normalize_path_input(input())
-        if os.path.isdir(folder):
-            break
-        else:
-            print(strings.INFO_NO_FOLDER.format(folder))
-    return folder
-
-
-def redownload_oldtypes() -> list[str]:
-    oldtypes = []
-    while True:
-        filetype = ''
-        while filetype not in strings.UPDATE_ACCEPTABLE_FILE_TYPES:
-            print(strings.REDOWNLOAD_PROMPT_FILE_TYPE)
-            filetype = input()
-        oldtypes.append(filetype)
-        print(strings.REDOWNLOAD_INFO_FILE_TYPE.format(filetype))
-        print(strings.AO3_PROMPT_DOWNLOAD_TYPES_COMPLETE)
-        if input() == strings.PROMPT_YES:
-            oldtypes = list(set(oldtypes))
-            break
-    return oldtypes
-
-
-def redownload_newtypes() -> list[str]:
-    newtypes = []
-    while True:
-        filetype = ''
-        while filetype not in strings.AO3_ACCEPTABLE_DOWNLOAD_TYPES:
-            print(strings.AO3_PROMPT_DOWNLOAD_TYPE)
-            filetype = input()
-        newtypes.append(filetype)
-        print(strings.AO3_INFO_FILE_TYPE.format(filetype))
-        print(strings.AO3_PROMPT_DOWNLOAD_TYPES_COMPLETE)
-        if input() == strings.PROMPT_YES:
-            newtypes = list(set(newtypes))
-            break
-    return newtypes
-
-
-def marked_for_later_link(fileops: FileOps) -> str:
-    username = fileops.get_setting(strings.SETTING_USERNAME)
-    return f'{strings.AO3_BASE_URL}/users/{username}/readings?show=to-read'
-
-
-def ao3_login(repo: Repository, fileops: FileOps, force: bool=False) -> None:
-
-    if force:
-        login = True
-    else:
-        print(strings.AO3_PROMPT_LOGIN)
-        login = False if input() == strings.PROMPT_NO else True
-
-    if login:
-        savepassword = fileops.get_ini_value_boolean(strings.INI_PASSWORD_SAVE, False)
-        passwordprompt = strings.AO3_PROMPT_PASSWORD_SAVE_TRUE if savepassword else strings.AO3_PROMPT_PASSWORD_SAVE_FALSE
-
-        username = fileops.setting(
-            strings.AO3_PROMPT_USERNAME,
-            strings.SETTING_USERNAME)
-        password = fileops.setting(
-            strings.AO3_PROMPT_PASSWORD.format(passwordprompt),
-            strings.SETTING_PASSWORD,
-            savepassword, True)
-
-        print(strings.AO3_INFO_LOGIN)
-        try:
-            repo.login(username, password)
-        except exceptions.LoginException:
-            fileops.save_setting(strings.SETTING_USERNAME, None)
-            fileops.save_setting(strings.SETTING_PASSWORD, None)
-            print(strings.MESSAGE_LOGIN_RESET)
-            raise
-
-
-def download_types(fileops: FileOps, allow_metadata: bool = False) -> list[str]:
-    acceptable = strings.AO3_ACCEPTABLE_DOWNLOAD_TYPES_WITH_METADATA if allow_metadata else strings.AO3_ACCEPTABLE_DOWNLOAD_TYPES
-    prompt = strings.AO3_PROMPT_DOWNLOAD_TYPE_WITH_METADATA if allow_metadata else strings.AO3_PROMPT_DOWNLOAD_TYPE
-    filetypes = fileops.get_setting(strings.SETTING_FILETYPES)
-    if isinstance(filetypes, list):
-        # the saved list is shared with actions that can't produce metadata, so drop
-        # anything the action we're running now has no way to use
-        filetypes = [x for x in filetypes if x in acceptable]
-        if filetypes:
-            print(strings.AO3_PROMPT_USE_SAVED_DOWNLOAD_TYPES)
-            if input() == strings.PROMPT_YES: return filetypes
-    filetypes = []
-    while(True):
-        filetype = ''
-        while filetype not in acceptable:
-            print(prompt)
-            filetype = input()
-        filetypes.append(filetype)
-        print(strings.AO3_INFO_FILE_TYPE.format(filetype))
-        print(strings.AO3_PROMPT_DOWNLOAD_TYPES_COMPLETE)
-        if input() == strings.PROMPT_YES:
-            filetypes = list(set(filetypes))
-            fileops.save_setting(strings.SETTING_FILETYPES, filetypes)
-            return filetypes
-
-
-def update_types(fileops: FileOps) -> list[str]:
-    filetypes = fileops.get_setting(strings.SETTING_UPDATE_FILETYPES)
-    if isinstance(filetypes, list):
-        print(strings.UPDATE_PROMPT_USE_SAVED_FILE_TYPES)
-        if input() == strings.PROMPT_YES: return filetypes
-    filetypes = []
-    while(True):
-        filetype = ''
-        while filetype not in strings.UPDATE_ACCEPTABLE_FILE_TYPES:
-            print(strings.UPDATE_PROMPT_FILE_TYPE)
-            filetype = input()
-        filetypes.append(filetype)
-        print(strings.UPDATE_INFO_FILE_TYPE.format(filetype))
-        print(strings.AO3_PROMPT_DOWNLOAD_TYPES_COMPLETE)
-        if input() == strings.PROMPT_YES:
-            filetypes = list(set(filetypes))
-            fileops.save_setting(strings.SETTING_UPDATE_FILETYPES, filetypes)
-            return filetypes
-
-
-def update_folder(fileops: FileOps) -> str:
-    saved = fileops.get_setting(strings.SETTING_UPDATE_FOLDER)
-    if saved:
-        normalized = parse_text.normalize_path_input(saved)
-        if os.path.isdir(normalized):
-            print(strings.UPDATE_PROMPT_USE_SAVED_FOLDER)
-            if input() == strings.PROMPT_YES:
-                return normalized
-        else:
-            print(strings.INFO_SAVED_FOLDER_MISSING.format(saved))
-        fileops.save_setting(strings.SETTING_UPDATE_FOLDER, None)
-    while True:
-        print(strings.UPDATE_PROMPT_INPUT)
-        folder = parse_text.normalize_path_input(input())
-        if os.path.isdir(folder):
-            fileops.save_setting(strings.SETTING_UPDATE_FOLDER, folder)
-            return folder
-        print(strings.INFO_NO_FOLDER.format(folder))
-
-
-def get_files_of_type(folder: str, filetypes: list[str]) -> list[dict[str, str]]:
-    print(strings.UPDATE_INFO_FILES)
-    if not os.path.isdir(folder):
-        print(strings.INFO_NO_FOLDER.format(folder))
-        print(strings.UPDATE_INFO_NUM_RETURNED.format(0))
-        return []
-    results = []
-    for subdir, dirs, files in os.walk(folder):
-        for file in files:
-            filetype = os.path.splitext(file)[1].upper()[1:]
-            if filetype in filetypes:
-                path = os.path.join(subdir, file)
-                results.append({'path': path, 'filetype': filetype})
-    print(strings.UPDATE_INFO_NUM_RETURNED.format(len(results)))
-    return results
 
 
 def read_index(fileops: FileOps) -> list[dict]:
@@ -485,30 +263,6 @@ def nominated_first(copy: dict, other: dict) -> bool:
     and asking about it otherwise - and keeps every other copy of the format."""
 
     return nomination_key(copy) > nomination_key(other)
-
-
-def older_copies(existing: dict[str, dict[str, dict]], works: set[str],
-                 filetypes: list[str]) -> list[dict]:
-    """The copies of a work that are older than another copy of the same format.
-
-    Only the works named - the run's own, never the whole folder - and only the formats the
-    run scanned for. Strictly older only: an undated copy beside a dated one is older, but
-    two copies with the **same** date are left alone, since there is no telling which is the
-    one to keep. Each is `{id, filetype, path, file, keeping}`, `keeping` being the newest
-    copy's name.
-    """
-
-    wanted = {x.upper() for x in filetypes}
-    found = []
-    for work in sorted(works & set(existing), key=lambda x: (len(x), x)):
-        for filetype, newest in existing[work].items():
-            if filetype not in wanted: continue
-            for copy in newest.get('older') or []:
-                if (copy['date'] or '') >= (newest['date'] or ''): continue
-                found.append({'id': work, 'filetype': filetype, 'path': copy['path'],
-                              'file': os.path.basename(str(copy['path']).replace('\\', '/')),
-                              'keeping': os.path.basename(str(newest['path']).replace('\\', '/'))})
-    return found
 
 
 def plan_downloads(records: list[dict], existing: dict[str, dict[str, dict]],

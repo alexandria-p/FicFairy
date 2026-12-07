@@ -6,7 +6,7 @@ update/swap-output.txt, 10 by default); 0 for no limit.
 
 import json
 
-from source_code import fileio, strings, updater
+from source_code import strings, updater
 from source_code.fileio import FileOps, megabytes, trim_file
 
 

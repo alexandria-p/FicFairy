@@ -211,13 +211,6 @@ def private_key():
     return _KEYS[pem]
 
 
-def login_from(body: dict) -> tuple[str, str]:
-    """The ao3 username and password a start request carries - see `credentials_from`."""
-
-    username, password, _ = credentials_from(body)
-    return username, password
-
-
 def credentials_from(body: dict) -> tuple[str, str, dict | None]:
     """The ao3 username and password a start request carries, and the Dropbox sign-in a
     background run is handed (`{refreshToken, appKey}`, or None).
@@ -251,12 +244,6 @@ def dropbox_from(value) -> dict | None:
     if not isinstance(token, str) or not token or not isinstance(app_key, str) or not app_key:
         return None
     return {'refreshToken': token, 'appKey': app_key}
-
-
-def public_key_pem(key) -> str:
-    return key.public_key().public_bytes(
-        serialization.Encoding.PEM,
-        serialization.PublicFormat.SubjectPublicKeyInfo).decode('ascii')
 
 
 class Seen:

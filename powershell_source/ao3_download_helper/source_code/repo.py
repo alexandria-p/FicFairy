@@ -4,7 +4,6 @@ import urllib.parse
 import datetime
 import threading
 import traceback
-import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from time import monotonic, sleep
 
@@ -303,14 +302,6 @@ class Repository:
 
         print(strings.MESSAGE_RELEASED)
         progress.report(self.progress, progress.RELEASED)
-
-
-    def get_xml(self, url: str) -> ET.Element:
-        """Get XML object from a url."""
-
-        content = self.my_request('GET', url).content
-        xml = ET.XML(content)
-        return xml
 
 
     def get_soup(self, url: str) -> BeautifulSoup:
