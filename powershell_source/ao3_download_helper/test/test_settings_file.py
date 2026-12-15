@@ -3,7 +3,6 @@
 import os
 from unittest.mock import patch
 
-import pytest
 
 from source_code import server, settings_file, strings
 
@@ -164,7 +163,7 @@ def test_every_setting_the_helper_reads_is_in_the_template():
     from source_code import strings
     read = {value for name, value in vars(strings).items()
             if name.startswith('INI_') and isinstance(value, str)
-            and name not in ('INI_FILE_NAME', 'INI_SECTION_NAME', 'INI_DEFAULT_HELPER_URL')}
+            and name not in ('INI_FILE_NAME', 'INI_SECTION_NAME')}
     assert {key.lower() for key in read} <= settings_file.keys_in(settings_file.template_text())
 
 # endregion

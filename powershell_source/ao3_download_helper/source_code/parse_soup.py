@@ -9,59 +9,6 @@ from source_code import parse_text, strings
 from source_code.exceptions import DownloadException, ProceedException, SeriesLinkException
 
 
-def get_work_link_html(soup: BeautifulSoup) -> str | None:
-    msg = soup.select('#preface .message a')
-    if msg and len(msg) == 2: # there should be exactly two links in here
-        return str(msg[1].get('href')) # we want the second one
-    return None
-
-
-def get_stats_html(soup: BeautifulSoup) -> str | None:
-    stats = soup.select('#preface .meta .tags dd')
-    for dd in stats:
-        if 'Chapters: ' in dd.text:
-            return dd.text
-    return None
-
-
-def get_series_html(soup: BeautifulSoup) -> list[str]:
-    series = []
-    links = soup.select('#preface .meta .tags dd a')
-    for link in links:
-        href = link.get('href')
-        if href and 'archiveofourown.org/series/' in href:
-            series.append(href)
-    return series
-
-
-def get_work_link_mobi(soup: BeautifulSoup) -> str | None:
-    # it's ok if there are other work links in the file, because the relevant one will always be the first to appear
-    # can't use a more specific selector because the html that comes out of the mobi parser is poorly formatted rip me
-    link = soup.find('a', href=lambda x: bool(x and 'archiveofourown.org/works/' in x))
-    if link and isinstance(link, Tag): return str(link.get('href'))
-    return None
-
-
-def get_stats_mobi(soup: BeautifulSoup) -> str | None:
-    stats = soup.find('blockquote', string=lambda x: bool(x and 'Chapters: ' in x))
-    if stats: return stats.text
-    return None
-
-
-def get_series_mobi(soup: BeautifulSoup) -> list[str]:
-    series = []
-    tag = soup.find('p', string=lambda x: bool(x and x == 'Series:'))
-    if tag:
-        block = tag.find_next_sibling('blockquote')
-        if block and isinstance(block, Tag):
-            links = block.find_all('a', href=lambda x: bool(x and 'archiveofourown.org/series/' in x))
-            for link in links:
-                if isinstance(link, Tag):
-                    href = link.get('href')
-                    if href: series.append(str(href))
-    return series
-
-
 def get_login_token(soup: BeautifulSoup) -> str:
     """Get authentication token for logging in to ao3."""
 

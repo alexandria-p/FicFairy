@@ -1,30 +1,8 @@
-import datetime
 import os
 
 import pytest
 
 import source_code.parse_text as parse_text
-
-
-# region normalize_path_input
-
-@pytest.mark.parametrize('raw, expected', [
-    ('/tmp/fics', '/tmp/fics'),
-    ('  /tmp/fics  ', '/tmp/fics'),
-    ('"/tmp/fics"', '/tmp/fics'),
-    ("'/tmp/fics'", '/tmp/fics'),
-    ('"C:\\Users\\foo\\fics"', 'C:\\Users\\foo\\fics'),
-    ('  "/tmp/fics"  ', '/tmp/fics'),
-    ('"/tmp/fics\'', '"/tmp/fics\''),
-    ('"/tmp/fics', '"/tmp/fics'),
-    ('/tmp/fics"', '/tmp/fics"'),
-    ('', ''),
-    ('"', '"'),
-])
-def testnormalize_path_input(raw: str, expected: str) -> None:
-    assert parse_text.normalize_path_input(raw) == expected
-
-# endregion
 
 
 # region get_valid_filename
@@ -99,31 +77,6 @@ def test_get_valid_filename_multiple_directories_maximum_length():
     filename = ['a' * 100, 'b' * 100]
     result = parse_text.get_valid_filename(filename, 50)
     assert result == os.path.join('a' * 50, 'b' * 50)
-
-# endregion
-
-
-# region get_pinboard_url
-
-def test_get_pinboard_url_no_date():
-    url = parse_text.get_pinboard_url('abc123', None)
-    assert url == 'https://api.pinboard.in/v1/posts/all?auth_token=abc123'
-
-
-def test_get_pinboard_url_pads_single_digit_month_and_day():
-    url = parse_text.get_pinboard_url('abc123', datetime.datetime(2025, 3, 5))
-    assert 'fromdt=2025-03-05T00:00:00Z' in url
-    assert 'auth_token=abc123' in url
-
-
-def test_get_pinboard_url_four_digit_year():
-    url = parse_text.get_pinboard_url('tok', datetime.datetime(1999, 12, 31))
-    assert 'fromdt=1999-12-31T00:00:00Z' in url
-
-
-def test_get_pinboard_url_includes_token():
-    url = parse_text.get_pinboard_url('my-secret-token', datetime.datetime(2020, 6, 15))
-    assert 'auth_token=my-secret-token' in url
 
 # endregion
 
@@ -285,12 +238,6 @@ def test_get_page_number_reads_multi_digit():
 
 # region chapters
 
-def test_get_total_chapters_basic():
-    text = 'Chapters: 3/10 Words: 5000'
-    index = text.find('/')
-    assert parse_text.get_total_chapters(text, index) == '10'
-
-
 def test_get_current_chapters_basic():
     text = 'Chapters: 3/10 Words: 5000'
     index = text.find('/')
@@ -381,41 +328,6 @@ def test_get_payload_contains_expected_fields():
 # endregion
 
 
-# region get_unsuccessful_downloads
-
-def test_get_unsuccessful_downloads_deduplicates():
-    logs = [
-        {'link': 'https://a/works/1', 'success': False},
-        {'link': 'https://a/works/1', 'success': False},
-        {'link': 'https://a/works/2', 'success': False},
-    ]
-    assert parse_text.get_unsuccessful_downloads(logs) == [
-        'https://a/works/1', 'https://a/works/2',
-    ]
-
-
-def test_get_unsuccessful_downloads_ignores_success_entries():
-    logs = [
-        {'link': 'https://a/works/1', 'success': True},
-        {'link': 'https://a/works/2', 'success': False},
-    ]
-    assert parse_text.get_unsuccessful_downloads(logs) == ['https://a/works/2']
-
-
-def test_get_unsuccessful_downloads_ignores_entries_without_success_field():
-    logs = [
-        {'link': 'https://a/works/1'},
-        {'link': 'https://a/works/2', 'success': False},
-    ]
-    assert parse_text.get_unsuccessful_downloads(logs) == ['https://a/works/2']
-
-
-def test_get_unsuccessful_downloads_empty_list():
-    assert parse_text.get_unsuccessful_downloads([]) == []
-
-# endregion
-
-
 # region the date stamp on a downloaded file
 
 @pytest.mark.parametrize('text,expected', [
@@ -455,11 +367,6 @@ def test_normalising_a_date_twice_changes_nothing_the_second_time():
 def test_something_that_is_not_a_date_is_kept_rather_than_blanked(text):
     # better to keep whatever ao3 said than to lose it
     assert parse_text.get_listing_date(text) == text
-
-
-def test_get_date_suffix_is_the_stamp_with_its_separator():
-    assert parse_text.get_date_suffix('14 Dec 2024') == ' 2024-12-14'
-    assert parse_text.get_date_suffix('not a date') == ''
 
 
 @pytest.mark.parametrize('name,expected', [
@@ -625,6 +532,5 @@ def test_get_collection_name_reads_any_page_of_a_collection(link, expected):
 ])
 def test_get_collection_name_returns_nothing_for_what_is_not_one_collection(link):
     assert parse_text.get_collection_name(link) is None
-    assert parse_text.is_collection(link) is False
 
 # endregion

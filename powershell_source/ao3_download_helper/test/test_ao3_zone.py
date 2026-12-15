@@ -4,7 +4,6 @@ is UTC. So a floor or ceiling - a UTC moment - is turned into a date in that per
 compared, and a fic AO3 dates on or after the floor is one updated on or after it.
 """
 
-import datetime
 from unittest.mock import MagicMock
 
 import pytest

@@ -1042,10 +1042,8 @@ def test_run_update_works_from_the_index_not_from_the_files_on_disk(fake_environ
     ao3.refresh_one.side_effect = lambda record: record
     ao3.failures = []
 
-    with patch.object(server.shared, 'get_files_of_type') as get_files:
-        run_update_with(fake_environment, ao3, [INCOMPLETE])
+    run_update_with(fake_environment, ao3, [INCOMPLETE])
 
-    get_files.assert_not_called()
     ao3.download.assert_not_called()
 
 

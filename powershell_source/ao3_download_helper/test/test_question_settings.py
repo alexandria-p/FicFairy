@@ -7,7 +7,6 @@ The waits on ao3 (`RequestTimeoutSeconds` and the rest) and on the page
 exactly what the code did before they were settings, so Reset to defaults puts them back.
 """
 
-import os
 from unittest.mock import MagicMock
 
 import pytest

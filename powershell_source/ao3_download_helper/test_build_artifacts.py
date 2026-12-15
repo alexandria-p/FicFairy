@@ -245,7 +245,7 @@ def test_build_leaves_the_password_setting_out(fake_root):
     build_artifacts.build(fake_root, skip_web=True)
 
     settings = (config_dir(fake_root) / 'settings.ini').read_text(encoding='utf-8')
-    assert build_artifacts.SAVE_PASSWORD_KEY not in settings
+    assert 'SavePassword' not in settings
     # and takes the explanation with it rather than leaving it dangling
     assert 'save your password in the settings file' not in settings
     # everything else survives
@@ -297,7 +297,7 @@ def test_a_rebuild_adds_the_settings_an_older_settings_ini_lacks(fake_root):
     text = settings.read_text(encoding='utf-8')
     assert 'ExtraWaitTime=42' in text
     assert '# where downloads are saved\nDownloadFolder=downloads' in text
-    assert build_artifacts.SAVE_PASSWORD_KEY not in text
+    assert 'SavePassword' not in text
     assert result['settings_added'] == ['DownloadFolder', 'HelperUrl', 'RequirePasscode']
     assert result['config_created'] == []
 

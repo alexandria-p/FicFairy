@@ -1,2 +1,2 @@
 no-post
-When FicHub cannot find a fic, the run now says so plainly instead of reporting an odd reply.
+Removed unused code left over from the original console app.

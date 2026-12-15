@@ -633,54 +633,10 @@ def test_update_catches_exception() -> None:
     assert log['success'] is False
 
 
-def test_update_series_delegates() -> None:
-    ao3, _, _ = make_ao3()
-    visited = ['already']
-    with patch.object(Ao3, 'download_series') as mock_ds:
-        ao3.update_series(SERIES_URL, visited)
-
-    assert mock_ds.call_args is not None
-    args = mock_ds.call_args[0]
-    assert args[0] == SERIES_URL
-
-
-def test_update_series_catches_exception() -> None:
-    ao3, _, fileops = make_ao3()
-    with patch.object(Ao3, 'download_series', side_effect=Exception('boom')):
-        ao3.update_series(SERIES_URL, [])
-
-    fileops.write_log.assert_called_once()
-    assert fileops.write_log.call_args is not None
-    log = fileops.write_log.call_args[0][0]
-    assert log['success'] is False
 
 # endregion
 
 # region get_work_links_recursive()
-
-def test_get_work_links_returns_collected_links() -> None:
-    ao3, _, _ = make_ao3()
-    with patch.object(Ao3, 'get_work_links_recursive') as mock_rec:
-        def populate_links(links_list: dict[str, object], *args: object) -> None:
-            links_list[WORK_URL] = None
-        mock_rec.side_effect = populate_links
-        result = ao3.get_work_links(LISTING_URL, False)
-
-    assert result == {WORK_URL: None}
-
-
-def test_get_work_links_catches_exception() -> None:
-    ao3, _, fileops = make_ao3()
-    with patch.object(Ao3, 'get_work_links_recursive', side_effect=Exception('boom')):
-        result = ao3.get_work_links(LISTING_URL, False)
-
-    assert result == {}  # returns empty dict on error
-    fileops.write_log.assert_called_once()
-    assert fileops.write_log.call_args is not None
-    log = fileops.write_log.call_args[0][0]
-    assert log['success'] is False
-    assert log['message'] == strings.ERROR_LINKS_LIST
-
 
 def test_get_work_links_recursive_listing_paginates() -> None:
     ao3, repo, _ = make_ao3()

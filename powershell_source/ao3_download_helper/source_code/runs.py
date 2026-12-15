@@ -14,7 +14,6 @@ import json
 import time
 import os
 
-from source_code import strings
 from source_code.ao3 import index_gaps
 
 
@@ -168,7 +167,6 @@ class RunRecord:
         # record is as current as its log rather than empty until an ending it never reaches
         self.source = None
         # lines counted since the last write, not since the run began, and when that was
-        self.unsaved = 0
         self.last_saved = float('-inf')
         # set once the run is force stopped: the page writes the record's ending itself, and
         # a run thread still stuck somewhere must not wake later and write over it
@@ -279,7 +277,6 @@ class RunRecord:
             # through the library's own storage, so a run writing to Dropbox keeps its
             # history there too, beside the works it describes
             self.fileops.write_text(self.path, json.dumps(self.data, indent=2))
-            self.unsaved = 0
             self.last_saved = time.monotonic()
         except Exception:
             # a note about the run is not worth taking the run down for
@@ -304,7 +301,6 @@ class RunRecord:
                 dropped = len(log) - most
                 del log[:dropped]
                 self.data['logTrimmed'] += dropped
-            self.unsaved += 1
             if time.monotonic() - self.last_saved >= LOG_FLUSH_SECONDS:
                 self.save()
         except Exception:
@@ -318,20 +314,6 @@ class RunRecord:
         # how it was answered - by you, or a default and why - unless the caller says itself
         self.data['choices'].append({'at': now(), **({'how': how} if how else {}), **entry})
         self.save()
-
-    def amend_choice(self, fields: dict) -> None:
-        """Add what came of the last answer to it, once the run has acted on it.
-
-        The choice itself is written the moment it is answered, so a run that dies while
-        acting on it still shows what was decided; this fills in the outcome afterwards.
-        """
-
-        try:
-            if not self.data['choices']: return
-            self.data['choices'][-1].update(fields)
-            self.save()
-        except Exception:
-            pass
 
     def removals(self, items: list[dict]) -> None:
         """Record the older copies marked for removal, or what has since become of them."""

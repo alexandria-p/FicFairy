@@ -2,7 +2,6 @@
 
 import contextlib
 import io
-import json
 import sys
 import threading
 import urllib.error
