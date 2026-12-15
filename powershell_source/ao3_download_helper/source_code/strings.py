@@ -112,6 +112,8 @@ INI_STILL_WAITING = 'StillWaitingSeconds'
 # ao3's maintenance page: how many more tries, how far apart
 INI_MAINTENANCE_RETRIES = 'MaintenanceRetries'
 INI_MAINTENANCE_DELAY = 'MaintenanceRetrySeconds'
+# how many requests to ao3 in a row may give up before the run stops asking it (0: never)
+INI_AO3_FAILURES_IN_A_ROW = 'Ao3FailuresInARowBeforeFicHub'
 INI_TIMEOUT_RETRY_DELAY = 'TimeoutRetrySeconds'
 # the longest a retry of a failed request waits before asking again
 INI_RETRY_MAX_DELAY = 'RetryMaxWaitSeconds'
@@ -797,6 +799,9 @@ AO3_INFO_LOGIN_AO3_DOWN = ('AO3 is down for maintenance, so the run could not lo
                            'AO3: every work it asks AO3 for fails at once, and is offered to FicHub at the end')
 ERROR_AO3_DOWN = ('AO3 is down for maintenance, so nothing more can be fetched from it on this run. '
                   'Try again once it is back - https://status.archiveofourown.org')
+ERROR_AO3_UNREACHABLE = ('{} requests to AO3 in a row failed, so nothing more is asked of it on this run '
+                         '(Ao3FailuresInARowBeforeFicHub). What it could not give is offered to FicHub '
+                         'at the end.')
 MESSAGE_SUCCESS = 'Successful {} request with status code {}'
 MESSAGE_WELCOME = 'welcome to ao3downloader!\nthe script has been initialized in the following directory:\n\t{}\nif you would like to change any settings, you may do so by entering\n\'{}\' to quit this menu and then editing the file \'{}\'\n(located at the above folder path) before running the script again.\n'
 MESSAGE_DOWNLOAD_FOLDER = 'downloads will be saved to:\n\t{}\n'

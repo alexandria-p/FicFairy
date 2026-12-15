@@ -64,6 +64,10 @@ def failure_reason(e: BaseException) -> dict:
     """
 
     text = str(e)
+    # given up on after too many requests in a row failed: ao3 not answering, not its
+    # maintenance page - the reason those failures were counted for
+    if strings.ERROR_AO3_UNREACHABLE.split('{}')[1] in text:
+        return {'reason': REASON_CONNECTION}
     if isinstance(e, exceptions.Ao3DownException) or strings.ERROR_AO3_DOWN in text:
         return {'reason': REASON_MAINTENANCE}
     if isinstance(e, exceptions.InvalidStatusCodeException) or 'status code' in text:

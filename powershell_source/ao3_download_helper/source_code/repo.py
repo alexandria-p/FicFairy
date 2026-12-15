@@ -65,6 +65,11 @@ class Repository:
     # the zone a run's lines say a time in (the person's AO3 zone); None is UTC
     zone = None
     maintenance_delay = 30
+    # how many requests to ao3 in a row may give up (each after its own retries) before the
+    # run stops asking it and leaves the rest to FicHub - 0 never stops early
+    failures_before_fichub = 3
+    failures_in_a_row = 0
+    ao3_down_error = strings.ERROR_AO3_DOWN
     # how long to wait before asking again after a request timed out - longer than the
     # doubling retry wait starts at, since ao3 too slow to answer is rarely ready a moment later
     timeout_retry_delay = 30
@@ -105,11 +110,17 @@ class Repository:
                                                 type(self).timeout_retry_delay)
         self.retry_max_delay = self.setting(strings.INI_RETRY_MAX_DELAY,
                                             type(self).retry_max_delay)
+        self.failures_before_fichub = self.setting(strings.INI_AO3_FAILURES_IN_A_ROW,
+                                                   type(self).failures_before_fichub)
         # True once logged in, False for a run told not to, None until either is known
         self.logged_in: bool | None = None
         # set once a request has given up on ao3's maintenance page: every later request to
         # ao3 fails at once with the same answer, rather than retrying its way to it again
         self.ao3_down = False
+        # why: ao3's maintenance page, or too many requests to it in a row giving up
+        self.ao3_down_error = strings.ERROR_AO3_DOWN
+        # requests to ao3 that gave up, one after another - any answer from ao3 resets it
+        self.failures_in_a_row = 0
 
 
     def __enter__(self):
@@ -391,7 +402,7 @@ class Repository:
             self.check_cancelled()
             # ao3 already said it is down on this run: nothing to gain by asking again
             if to_ao3 and self.ao3_down:
-                raise exceptions.Ao3DownException(strings.ERROR_AO3_DOWN)
+                raise exceptions.Ao3DownException(self.ao3_down_error)
             # or the debug panel has it failing for this step - as if it were down, but only
             # until the step ends
             if to_ao3 and self.made_to_fail():
@@ -442,6 +453,10 @@ class Repository:
                     continue
                 else:
                     self.log_error(url, strings.ERROR_HTTP_REQUEST, e)
+                    # only ao3 not answering counts - a stop, or a bug, says nothing about ao3
+                    if to_ao3 and isinstance(e, (exceptions.TimeoutException,
+                                                 requests.exceptions.RequestException)):
+                        self.gave_up()
                     raise
 
             # an answer ends a run of timeouts - all but ao3 asking us to slow down, which says
@@ -456,6 +471,7 @@ class Repository:
                 maintenance += 1
                 if maintenance > self.maintenance_retries:
                     self.ao3_down = True
+                    self.ao3_down_error = strings.ERROR_AO3_DOWN
                     raise exceptions.Ao3DownException(strings.ERROR_AO3_DOWN)
                 print(strings.MESSAGE_AO3_DOWN_RETRY.format(
                     self.maintenance_delay, maintenance, self.maintenance_retries))
@@ -463,7 +479,7 @@ class Repository:
                 continue
 
             if response.status_code in self.retry_statuses:
-                if self.retry_or_raise(should_retry, attempt, method, url, retry_delay,
+                if self.retry_or_raise(should_retry, to_ao3, attempt, method, url, retry_delay,
                         str(response.status_code),
                         exceptions.InvalidStatusCodeException(strings.ERROR_INVALID_STATUS_CODE.format(response.status_code))):
                     attempt += 1
@@ -492,7 +508,7 @@ class Repository:
             # this check follows the retry-after check because a cloudflare response that is also 
             # a 429 can happen, and should be handled with pause logic rather than retry logic
             if self.is_cloudflare_response(response):
-                if self.retry_or_raise(should_retry, attempt, method, url, retry_delay,
+                if self.retry_or_raise(should_retry, to_ao3, attempt, method, url, retry_delay,
                         strings.ERROR_CLOUDFLARE,
                         exceptions.CloudflareException(strings.ERROR_CLOUDFLARE)):
                     attempt += 1
@@ -506,6 +522,8 @@ class Repository:
                     {'link': url, 'message': strings.MESSAGE_SUCCESS.format(method, response.status_code),
                      'level': 'debug'})
 
+            # ao3 answered - whatever it said, it is there, so the run of failures is over
+            if to_ao3: self.failures_in_a_row = 0
             return response
 
 
@@ -576,7 +594,7 @@ class Repository:
             self.fileops.write_log(log)
 
 
-    def retry_or_raise(self, should_retry: bool, attempt: int, method: str, url: str,
+    def retry_or_raise(self, should_retry: bool, to_ao3: bool, attempt: int, method: str, url: str,
                        retry_delay: float, error: str, exc: Exception) -> bool:
         """Retry the request if possible, otherwise raise the given exception.
         Returns True if the caller should continue the retry loop.
@@ -598,7 +616,21 @@ class Repository:
                                                                 attempt + 1))
             self.wait(retry_delay)
             return True
+        if to_ao3: self.gave_up()
         raise exc
+
+
+    def gave_up(self) -> None:
+        """Count a request to ao3 that gave up after all its retries; once
+        `failures_before_fichub` have in a row, ao3 is not asked again on this run - every later
+        request to it fails at once (`ao3_down`), and FicHub is offered what it could not give."""
+
+        self.failures_in_a_row += 1
+        limit = self.failures_before_fichub
+        if limit and self.failures_in_a_row >= limit and not self.ao3_down:
+            self.ao3_down = True
+            self.ao3_down_error = strings.ERROR_AO3_UNREACHABLE.format(self.failures_in_a_row)
+            print(self.ao3_down_error)
 
 
     @staticmethod

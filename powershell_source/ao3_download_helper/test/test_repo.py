@@ -1361,3 +1361,86 @@ def test_a_pause_is_kept_apart_from_a_break_ao3_demanded(fake_fileops, monkeypat
     assert not [e for e in events if e['type'] == progress.PAUSED]
 
 # endregion
+
+
+# region giving up on ao3 after failures in a row
+
+def failing(repo):
+    """Make every request give up at once: one try, a server error each time."""
+    repo.max_retries = 1
+    repo.session.request.return_value = make_response(status_code=503)
+
+
+def test_three_requests_to_ao3_giving_up_in_a_row_stops_asking_it(mock_repo, capsys):
+    failing(mock_repo)
+    for _ in range(Repository.failures_before_fichub):
+        with pytest.raises(exceptions.InvalidStatusCodeException):
+            mock_repo.my_request('GET', AO3_URL)
+    asked = mock_repo.session.request.call_count
+
+    # the next is not asked at all, and says why - and FicHub is offered what is left
+    with pytest.raises(exceptions.Ao3DownException) as raised:
+        mock_repo.my_request('GET', AO3_URL)
+    assert mock_repo.session.request.call_count == asked
+    assert 'in a row failed' in str(raised.value)
+    assert 'in a row failed' in capsys.readouterr().out
+
+
+def test_an_answer_from_ao3_starts_the_count_again(mock_repo):
+    failing(mock_repo)
+    for _ in range(Repository.failures_before_fichub - 1):
+        with pytest.raises(exceptions.InvalidStatusCodeException):
+            mock_repo.my_request('GET', AO3_URL)
+    # a deleted work: ao3 answered, so ao3 is there
+    mock_repo.session.request.return_value = make_response(status_code=404)
+    mock_repo.my_request('GET', AO3_URL)
+    assert mock_repo.failures_in_a_row == 0
+
+    failing(mock_repo)
+    with pytest.raises(exceptions.InvalidStatusCodeException):
+        mock_repo.my_request('GET', AO3_URL)
+    assert mock_repo.ao3_down is False
+
+
+def test_requests_elsewhere_never_count(mock_repo):
+    failing(mock_repo)
+    for _ in range(Repository.failures_before_fichub + 1):
+        with pytest.raises(Exception):
+            mock_repo.my_request('GET', 'https://fichub.net/api/v0/epub?q=x')
+    assert mock_repo.failures_in_a_row == 0 and mock_repo.ao3_down is False
+
+
+def test_timeouts_that_give_up_count_too(mock_repo):
+    mock_repo.max_retries = 1
+    mock_repo.session.request.side_effect = requests.exceptions.ConnectionError('no route')
+    for _ in range(Repository.failures_before_fichub):
+        with pytest.raises(requests.exceptions.ConnectionError):
+            mock_repo.my_request('GET', AO3_URL)
+    assert mock_repo.ao3_down is True
+
+
+def test_zero_never_gives_up_early(mock_repo):
+    mock_repo.failures_before_fichub = 0
+    failing(mock_repo)
+    for _ in range(10):
+        with pytest.raises(exceptions.InvalidStatusCodeException):
+            mock_repo.my_request('GET', AO3_URL)
+    assert mock_repo.ao3_down is False
+
+
+def test_the_limit_is_read_from_settings_ini(fake_fileops, monkeypatch):
+    real = fake_fileops.get_ini_value_integer
+    monkeypatch.setattr(fake_fileops, 'get_ini_value_integer',
+                        lambda key, fallback: 7 if key == strings.INI_AO3_FAILURES_IN_A_ROW
+                        else real(key, fallback))
+    assert Repository(fake_fileops).failures_before_fichub == 7
+
+
+def test_works_given_up_on_this_way_are_connection_failures_not_maintenance():
+    from source_code import ao3
+    e = exceptions.Ao3DownException(strings.ERROR_AO3_UNREACHABLE.format(3))
+    assert ao3.failure_reason(e) == {'reason': ao3.REASON_CONNECTION}
+    assert ao3.failure_reason(exceptions.Ao3DownException(strings.ERROR_AO3_DOWN)) == \
+        {'reason': ao3.REASON_MAINTENANCE}
+
+# endregion

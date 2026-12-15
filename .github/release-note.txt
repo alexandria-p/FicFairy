@@ -1,2 +1,1 @@
-no-post
-When FicHub cannot find a fic, the run now says so plainly instead of reporting an odd reply.
+When AO3 stops answering mid-run, the run now stops asking it after 3 failed requests in a row and offers what is left to FicHub. The number can be changed in User settings.
