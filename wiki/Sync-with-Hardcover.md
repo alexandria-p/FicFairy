@@ -17,7 +17,7 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
 
 ## Which fics
 
-The whole index or only your recs - or just the works you tick, with **Sync with Hardcover** on the selection bar or a work's ⋯ menu. Only works with an index entry are synced; series, external works and files with no index are left out.
+The whole index or only your recs - or just the works you tick, with **Sync with Hardcover** on the selection bar or a work's ⋯ menu, which opens the window on **Sync selected fics**. Your choices (the list ticks and names among them) are remembered in this browser. Only works with an index entry are synced; series, external works and files with no index are left out.
 
 ## 50 new fic pages a day
 

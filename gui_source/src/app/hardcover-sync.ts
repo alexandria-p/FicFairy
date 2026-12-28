@@ -56,9 +56,11 @@ export interface SyncOptions {
   scope: 'recs' | 'all';
   /** the works ticked on the Works tab, by work number; null for the whole index */
   workIds: string[] | null;
-  /** the list every synced fic goes on; '' for none */
+  /** whether every synced fic goes on a list, and its name - kept when unticked, so ticking again brings it back */
+  useMainList: boolean;
   mainList: string;
-  /** the list a rec goes on; '' for none */
+  /** whether a rec goes on a list of its own, and its name */
+  useRecList: boolean;
   recList: string;
   fandomLists: boolean;
   rate: boolean;
@@ -72,7 +74,9 @@ export interface SyncOptions {
 export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   scope: 'all',
   workIds: null,
+  useMainList: true,
   mainList: 'Fanfiction',
+  useRecList: true,
   recList: 'Fanfiction recs',
   fandomLists: false,
   rate: true,
@@ -299,9 +303,9 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   if (work.bookmark_rec) tags.push('rec');
   if (options.bookmarkTags) tags.push(...(work.bookmark_tags ?? []).filter((t) => !isRatingTag(t)));
   const lists: string[] = [];
-  if (options.mainList.trim()) lists.push(options.mainList.trim());
+  if (options.useMainList && options.mainList.trim()) lists.push(options.mainList.trim());
   if (options.fandomLists) lists.push(...(work.fandoms ?? []));
-  if (work.bookmark_rec && options.recList.trim()) lists.push(options.recList.trim());
+  if (work.bookmark_rec && options.useRecList && options.recList.trim()) lists.push(options.recList.trim());
   const t = work.tags;
   const tagLines = t
     ? [
@@ -999,7 +1003,7 @@ export class HardcoverSync {
     for (const [listId, listBookId] of Object.entries(record.list_books)) {
       const name = Object.entries(this.file.lists).find(([, idOf]) => String(idOf) === listId)?.[0];
       // only the rec list can stop applying - a fic stays a fic, and in its fandoms
-      if (wanted.has(Number(listId)) || name !== this.options.recList.trim()) continue;
+      if (wanted.has(Number(listId)) || !this.options.useRecList || name !== this.options.recList.trim()) continue;
       await batch.add(`delete_list_book(id: ${listBookId}) { id }`, (_result, error) => {
         if (error) {
             fail('list')(error);

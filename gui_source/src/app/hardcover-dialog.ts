@@ -27,6 +27,9 @@ type Stage = 'options' | 'running' | 'done';
 function savedOptions(): SyncOptions {
   try {
     const saved = JSON.parse(safeGet(OPTIONS_KEY) || '{}') as Partial<SyncOptions>;
+    // saved before each list had a tick of its own: an empty name was the list unticked
+    if (saved.useMainList === undefined && saved.mainList === '') Object.assign(saved, { useMainList: false, mainList: DEFAULT_SYNC_OPTIONS.mainList });
+    if (saved.useRecList === undefined && saved.recList === '') Object.assign(saved, { useRecList: false, recList: DEFAULT_SYNC_OPTIONS.recList });
     return { ...DEFAULT_SYNC_OPTIONS, ...saved, workIds: null };
   } catch {
     return { ...DEFAULT_SYNC_OPTIONS };

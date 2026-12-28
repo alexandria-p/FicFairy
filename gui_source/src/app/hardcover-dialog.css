@@ -273,3 +273,10 @@ fieldset.order {
 code {
   font-size: 0.85em;
 }
+
+/* Sync all / only recs, held while the window is for ticked works */
+fieldset label.held-choice {
+  color: var(--text-dim);
+  opacity: 0.6;
+  cursor: default;
+}
