@@ -779,6 +779,8 @@ export class Jobs {
    * to fetch work skins only, for those works.
    */
   readonly skinsAsked = signal<string[] | null>(null);
+  /** 'Sync with Hardcover' from a listing: the works to sync, by number - the window opens on them */
+  readonly hardcoverAsked = signal<string[] | null>(null);
 
   async loadConfig(): Promise<ServerConfig | null> {
     try {

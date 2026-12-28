@@ -103,6 +103,8 @@ jobs:
           AO3DOWNLOADER_PRIVATE_KEY: ${{ secrets.AO3DOWNLOADER_PRIVATE_KEY }}
           # the page says which version it is, and checks the releases for a newer one
           VERSION: ${{ needs.version.outputs.version }}
+          # Sync with Hardcover's client id - public in the page, kept out of the repository
+          HARDCOVER_CLIENT_ID: ${{ secrets.HARDCOVER_CLIENT_ID }}
         run: |
           # the pages site's own address, used when PAGE_ORIGIN is not set. a browser sends
           # it lowercase

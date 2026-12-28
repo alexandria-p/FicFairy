@@ -223,7 +223,7 @@
   display: flex;
   gap: 10px;
   align-items: flex-start;
-  margin-right: 120px; /* room for the date, origin icon and FicHub badge at the top right */
+  margin-right: 145px; /* room for the date, origin icon, Hardcover icon and FicHub badge at the top right */
 }
 
 .blurb-titles {
@@ -1327,3 +1327,4 @@
   color: var(--text-dim);
   font-size: 0.85rem;
 }
+

@@ -1,0 +1,207 @@
+<div class="backdrop" (click)="close()"></div>
+
+<section class="dialog" role="dialog" aria-modal="true" aria-labelledby="hardcover-title">
+  <header>
+    <h2 id="hardcover-title">
+      <svg class="sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12A8 8 0 0 1 18.3 7.1M18.5 3v4.3h-4.3M5.5 21v-4.3h4.3" /></svg>
+      {{ title() }}
+    </h2>
+    <button type="button" class="close" aria-label="Close" [disabled]="stage() === 'running'" (click)="close()">&times;</button>
+  </header>
+
+  <div class="body">
+    @if (session.error()) {
+      <p class="problem" role="alert">{{ session.error() }}</p>
+    }
+    @if (problem()) {
+      <p class="problem" role="alert">{{ problem() }}</p>
+    }
+
+    @switch (session.status()) {
+      @case ('signing-in') {
+        <p class="status">Finishing signing in to Hardcover...</p>
+      }
+      @case ('signed-out') {
+        <p>
+          Adds the fics in your FicFairy index to your Hardcover profile: each marked as read, with your
+          bookmark comment, a star rating from your bookmark's rating tags, and the fic's tags and summary in
+          a private reading journal note. Nothing is fetched from AO3.
+        </p>
+        <p class="hint">Sync with Hardcover needs a Hardcover supporter or librarian account.</p>
+        <button type="button" class="button primary sign-in" (click)="signIn()">Sign in with Hardcover</button>
+      }
+      @default {
+        @if (session.account(); as account) {
+          <p class="account">
+            Signed in to Hardcover as <strong>{{ account.username || 'your account' }}</strong>
+            <button type="button" class="linklike" [disabled]="stage() === 'running'" (click)="signOut()">Sign out</button>
+          </p>
+          @if (!account.allowed && !checking()) {
+            <div class="not-allowed" role="note">
+              <p>Sync with Hardcover needs a Hardcover supporter or librarian account.</p>
+              <p><a [href]="membershipUrl" target="_blank" rel="noopener">Become a Hardcover supporter</a></p>
+            </div>
+          }
+        } @else if (checking()) {
+          <p class="status">Checking your Hardcover account...</p>
+        }
+
+        @if (session.account()?.allowed && stage() === 'options') {
+          <form class="options" (submit)="$event.preventDefault(); start()">
+            @if (!workIds()) {
+              <fieldset>
+                <legend>Which fics</legend>
+                <label><input type="radio" name="scope" value="all" [checked]="options().scope === 'all'" (change)="set('scope', 'all')" /> Sync all</label>
+                <label><input type="radio" name="scope" value="recs" [checked]="options().scope === 'recs'" (change)="set('scope', 'recs')" /> Sync only recs</label>
+              </fieldset>
+            }
+
+            <fieldset>
+              <legend>Lists</legend>
+              <label class="with-box">
+                <input type="checkbox" name="useMainList" [checked]="!!options().mainList.trim()" (change)="set('mainList', $any($event.target).checked ? 'Fanfiction' : '')" />
+                Add fics to a list
+              </label>
+              @if (options().mainList.trim()) {
+                <input class="text nested" type="text" name="mainList" aria-label="List name" [value]="options().mainList" (change)="set('mainList', $any($event.target).value.trim() || 'Fanfiction')" />
+              }
+              <label class="with-box">
+                <input type="checkbox" name="useRecList" [checked]="!!options().recList.trim()" (change)="set('recList', $any($event.target).checked ? 'Fanfiction recs' : '')" />
+                Add recs to a list
+              </label>
+              @if (options().recList.trim()) {
+                <input class="text nested" type="text" name="recList" aria-label="Rec list name" [value]="options().recList" (change)="set('recList', $any($event.target).value.trim() || 'Fanfiction recs')" />
+              }
+              <label class="with-box">
+                <input type="checkbox" name="fandomLists" [checked]="options().fandomLists" (change)="set('fandomLists', $any($event.target).checked)" />
+                Make a list for each fandom
+              </label>
+              <p class="hint nested">A list that already exists on your profile is used as it is.</p>
+            </fieldset>
+
+            <fieldset>
+              <legend>Your profile entry</legend>
+              <label class="with-box">
+                <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
+                Rate from bookmark tags
+              </label>
+              <p class="hint nested">A tag like <code>4</code>, <code>4.5</code>, <code>4 star</code>, <code>4 stars</code> or <code>⭐️⭐️⭐️⭐️</code>.</p>
+              <label class="with-box">
+                <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
+                Sync bookmark tags with the Hardcover entry
+              </label>
+              <p class="hint nested">As private tags on its journal note, beside <code>fic</code>, each fandom and <code>rec</code>. Rating tags are left out.</p>
+              <label class="row">
+                Who can see your entry
+                <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">
+                  @for (choice of privacy; track choice.id) {
+                    <option [value]="choice.id" [selected]="options().entryPrivacy === choice.id">{{ choice.label }}</option>
+                  }
+                </select>
+              </label>
+              <label class="row">
+                Who can see new lists
+                <select name="listPrivacy" (change)="setPrivacy('listPrivacy', $any($event.target).value)">
+                  @for (choice of privacy; track choice.id) {
+                    <option [value]="choice.id" [selected]="options().listPrivacy === choice.id">{{ choice.label }}</option>
+                  }
+                </select>
+              </label>
+            </fieldset>
+
+            <fieldset>
+              <legend>Fics not on Hardcover</legend>
+              <label class="with-box">
+                <input type="checkbox" name="create" [checked]="options().create" (change)="set('create', $any($event.target).checked)" />
+                Create missing fic pages
+              </label>
+              <p class="hint nested">
+                Hardcover allows {{ dailyLimit }} new books a day per account. The sync never asks for more: past that,
+                it carries on with the fics already on Hardcover, and says how many are left for tomorrow.
+              </p>
+              @if (asksOrder()) {
+                <fieldset class="nested order">
+                  <legend>Which to create first</legend>
+                  <label><input type="radio" name="createOrder" value="recs-rated-newest" [checked]="options().createOrder === 'recs-rated-newest'" (change)="setOrder('recs-rated-newest')" /> Recs, then rated, then newest bookmarks</label>
+                  <label><input type="radio" name="createOrder" value="newest" [checked]="options().createOrder === 'newest'" (change)="setOrder('newest')" /> Newest bookmarks</label>
+                  <label><input type="radio" name="createOrder" value="oldest" [checked]="options().createOrder === 'oldest'" (change)="setOrder('oldest')" /> Oldest bookmarks</label>
+                </fieldset>
+              }
+            </fieldset>
+          </form>
+        }
+
+        @if (stage() !== 'options') {
+          @if (stage() === 'running') {
+            <app-progress-bar [percent]="progress().percent" [caption]="progress().caption" />
+          }
+          @if (result(); as r) {
+            <ul class="summary">
+              <li>{{ r.made }} added to your Hardcover profile, {{ r.updated }} updated, {{ r.unchanged }} unchanged.</li>
+              @if (r.booksMade) {
+                <li>{{ r.booksMade }} new Hardcover fic {{ r.booksMade === 1 ? 'page' : 'pages' }} made.</li>
+              }
+              @if (r.waiting.length) {
+                <li class="waiting">
+                  @if (r.limitReached) {
+                    Daily limit reached: {{ r.booksMade }} Hardcover fic pages made, {{ r.waiting.length }} could not be made
+                    (Hardcover allows {{ dailyLimit }} new books a day). Sync again tomorrow to make the rest.
+                  } @else {
+                    {{ r.waiting.length }} fics are not on Hardcover.
+                  }
+                </li>
+              }
+              @if (r.failures.length) {
+                <li class="failed">
+                  {{ r.failures.length }} could not be synced:
+                  <ul>
+                    @for (f of r.failures.slice(0, 5); track f.id) {
+                      <li>{{ f.title }} - {{ f.error }}</li>
+                    }
+                  </ul>
+                </li>
+              }
+              @if (r.notFiled?.length) {
+                <li class="failed">{{ r.notFiled!.length }} new fic {{ r.notFiled!.length === 1 ? 'page did' : 'pages did' }} not end up in Hardcover's Fan Fiction category - set it by hand on Hardcover.</li>
+              }
+              @if (r.ratingConflicts.length) {
+                <li>{{ r.ratingConflicts.length }} had more than one rating tag, so no rating was sent.</li>
+              }
+            </ul>
+          }
+          <ol class="log" aria-label="What the sync did">
+            @for (line of lines(); track $index) {
+              <li>{{ line }}</li>
+            }
+          </ol>
+        }
+      }
+    }
+  </div>
+
+  <footer>
+    @switch (stage()) {
+      @case ('options') {
+        @if (session.account()?.allowed) {
+          @if (runGoing()) {
+            <span class="held">Cannot be started while an active run is in progress</span>
+          } @else if (dummy()) {
+            <span class="held">Held while debug mode shows dummy data</span>
+          } @else {
+            <span class="covered">{{ covered() }} {{ covered() === 1 ? 'fic' : 'fics' }}</span>
+          }
+        }
+        <button type="button" class="button" (click)="close()">Cancel</button>
+        @if (session.account()?.allowed) {
+          <button type="button" class="button primary" [disabled]="!canStart()" (click)="start()">Start sync</button>
+        }
+      }
+      @case ('running') {
+        <button type="button" class="button" (click)="stop()">Stop</button>
+      }
+      @default {
+        <button type="button" class="button primary" (click)="close()">Close</button>
+      }
+    }
+  </footer>
+</section>

@@ -1,2 +1,1 @@
-no-post
-When FicHub cannot find a fic, the run now says so plainly instead of reporting an odd reply.
+Sync your fics with Hardcover: mark them read, rate them from your bookmark tags, add your comments as private notes and put them on lists.

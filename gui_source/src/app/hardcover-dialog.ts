@@ -1,0 +1,195 @@
+import { Component, computed, inject, input, output, signal } from '@angular/core';
+import { HardcoverApi, HardcoverBrowser, HardcoverSession, HardcoverStopped, MEMBERSHIP_URL } from './hardcover';
+import { HardcoverState } from './hardcover-state';
+import {
+  CreateOrder,
+  DAILY_NEW_BOOKS,
+  DEFAULT_SYNC_OPTIONS,
+  HardcoverSync,
+  PRIVACY,
+  Privacy,
+  SyncOptions,
+  SyncResult,
+  worksToSync,
+} from './hardcover-sync';
+import { DummyData } from './dummy-data';
+import { Jobs } from './jobs';
+import { Library } from './library';
+import { ProgressBar } from './progress-bar';
+import { VisitLog } from './visit-log';
+import { safeGet, safeSet } from './storage';
+
+const OPTIONS_KEY = 'ao3.hardcoverOptions';
+
+type Stage = 'options' | 'running' | 'done';
+
+/** the options last used in this browser, over the defaults - the ticked works are never kept */
+function savedOptions(): SyncOptions {
+  try {
+    const saved = JSON.parse(safeGet(OPTIONS_KEY) || '{}') as Partial<SyncOptions>;
+    return { ...DEFAULT_SYNC_OPTIONS, ...saved, workIds: null };
+  } catch {
+    return { ...DEFAULT_SYNC_OPTIONS };
+  }
+}
+
+/**
+ * The Sync with Hardcover window: signing in, the options, the sync itself and how it went.
+ *
+ * The sync runs in this page (`HardcoverSync`), straight to Hardcover - it reads only the index
+ * the page already holds and writes only `hardcover/<account>.json`. Never alongside a run: it
+ * will not start while one is going, and runs are held while it goes (`HardcoverState.busy`).
+ */
+@Component({
+  selector: 'app-hardcover-dialog',
+  imports: [ProgressBar],
+  templateUrl: './hardcover-dialog.html',
+  styleUrl: './hardcover-dialog.css',
+})
+export class HardcoverDialog {
+  protected readonly session = inject(HardcoverSession);
+  private readonly browser = inject(HardcoverBrowser);
+  private readonly state = inject(HardcoverState);
+  private readonly library = inject(Library);
+  private readonly jobs = inject(Jobs);
+  private readonly visit = inject(VisitLog);
+  private readonly dummyData = inject(DummyData);
+
+  /** the works ticked on the Works tab, by number; null syncs the whole index */
+  readonly workIds = input<string[] | null>(null);
+  readonly closed = output<void>();
+
+  protected readonly membershipUrl = MEMBERSHIP_URL;
+  protected readonly privacy = PRIVACY;
+  protected readonly dailyLimit = DAILY_NEW_BOOKS;
+  protected readonly options = signal<SyncOptions>(savedOptions());
+  protected readonly stage = signal<Stage>('options');
+  protected readonly checking = signal(false);
+  protected readonly problem = signal('');
+  protected readonly lines = signal<string[]>([]);
+  protected readonly progress = signal<{ percent: number | null; caption: string }>({ percent: null, caption: '' });
+  protected readonly result = signal<SyncResult | null>(null);
+  private stopping = false;
+
+  protected readonly ticked = computed(() => this.workIds()?.length ?? 0);
+  protected readonly title = computed(() => {
+    const n = this.ticked();
+    if (!this.workIds()) return 'Sync with Hardcover';
+    return `Sync ${n} ${n === 1 ? 'work' : 'works'} with Hardcover`;
+  });
+  /** how many fics this sync covers, with the options as they stand */
+  protected readonly covered = computed(
+    () => worksToSync(this.library.worksById().values(), { ...this.options(), workIds: this.workIds() }).length,
+  );
+  /** the creation order matters only when more than a day's worth of fic pages could be wanted */
+  protected readonly asksOrder = computed(() => this.options().create && (!this.workIds() || this.ticked() > DAILY_NEW_BOOKS));
+  protected readonly runGoing = computed(() => this.jobs.activeRuns().length > 0);
+  protected readonly dummy = computed(() => this.dummyData.active());
+  protected readonly canStart = computed(
+    () =>
+      this.session.status() === 'signed-in' &&
+      !!this.session.account()?.allowed &&
+      !!this.library.store() &&
+      !this.runGoing() &&
+      // made-up fics never reach a real Hardcover profile
+      !this.dummyData.active() &&
+      this.covered() > 0 &&
+      !this.checking(),
+  );
+
+  constructor() {
+    // a membership can end: checked again whenever the window opens signed in
+    if (this.session.status() === 'signed-in') void this.check();
+  }
+
+  protected set<K extends keyof SyncOptions>(key: K, value: SyncOptions[K]): void {
+    this.options.update((o) => ({ ...o, [key]: value }));
+    const { workIds: _ignored, ...kept } = this.options();
+    void _ignored;
+    safeSet(OPTIONS_KEY, JSON.stringify(kept));
+  }
+
+  protected setPrivacy(key: 'entryPrivacy' | 'listPrivacy', value: string): void {
+    this.set(key, Number(value) as Privacy);
+  }
+
+  protected setOrder(value: string): void {
+    this.set('createOrder', value as CreateOrder);
+  }
+
+  protected signIn(): void {
+    void this.session.signIn();
+  }
+
+  protected async signOut(): Promise<void> {
+    await this.session.signOut();
+  }
+
+  private api(): HardcoverApi {
+    return new HardcoverApi(this.session, this.browser, () => this.stopping);
+  }
+
+  private async check(): Promise<void> {
+    this.checking.set(true);
+    this.problem.set('');
+    try {
+      await this.session.checkAccount(this.api());
+    } catch (error) {
+      this.problem.set(`Could not check your Hardcover account. ${error instanceof Error ? error.message : ''}`.trim());
+    } finally {
+      this.checking.set(false);
+    }
+  }
+
+  protected async start(): Promise<void> {
+    const store = this.library.store();
+    if (!this.canStart() || !store) return;
+    this.stopping = false;
+    this.problem.set('');
+    this.lines.set([]);
+    this.stage.set('running');
+    this.state.busy.set(true);
+    const options = { ...this.options(), workIds: this.workIds() };
+    const say = (text: string) => this.lines.update((lines) => [...lines, text]);
+    this.visit.note(`Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : options.scope})`);
+    let sync: HardcoverSync | null = null;
+    try {
+      const api = this.api();
+      // checked at every sync, not only at sign-in
+      const account = await this.session.checkAccount(api);
+      if (!account.allowed) {
+        this.stage.set('options');
+        return;
+      }
+      sync = new HardcoverSync(api, store, account, options, {
+        line: say,
+        progress: (done, total, label) =>
+          this.progress.set({ percent: total ? Math.round((done / total) * 100) : null, caption: `${label} (${done} of ${total})` }),
+      });
+      this.progress.set({ percent: null, caption: 'Starting...' });
+      const result = await sync.run(this.library.worksById().values());
+      this.result.set(result);
+      say(`Done - ${api.sent} requests sent to Hardcover.`);
+      this.visit.note(`Hardcover: sync ended - ${result.made} added, ${result.updated} updated, ${result.waiting.length} waiting, ${result.failures.length} failed`);
+    } catch (error) {
+      if (!(error instanceof HardcoverStopped)) {
+        this.problem.set(`The sync stopped: ${error instanceof Error ? error.message : String(error)}`);
+        this.visit.note('Hardcover: sync failed');
+      }
+      if (sync) this.result.set(sync.summary);
+    } finally {
+      if (sync?.syncFile) this.state.take([sync.syncFile]);
+      this.state.busy.set(false);
+      this.stage.set('done');
+    }
+  }
+
+  protected stop(): void {
+    this.stopping = true;
+  }
+
+  protected close(): void {
+    if (this.stage() === 'running') return;
+    this.closed.emit();
+  }
+}

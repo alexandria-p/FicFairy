@@ -194,7 +194,7 @@ def test_the_page_for_this_computer_needs_no_key():
     config = deploy_config.page_config(settings, {})
     assert config == {'helperUrl': 'http://127.0.0.1:4400', 'requirePasscode': False,
                       'publicKey': '', 'version': '', 'releasesRepo': '',
-                      'feedbackUrl': '', 'turnstileSiteKey': ''}
+                      'feedbackUrl': '', 'turnstileSiteKey': '', 'hardcoverClientId': ''}
 
 
 def test_the_page_is_given_the_feedback_form_from_the_deployment_variables():
@@ -209,6 +209,19 @@ def test_a_feedback_address_without_its_bot_check_key_fails_the_deploy():
     settings = deploy_config.write_settings({'REQUIRE_PASSCODE': 'false'}, template())
     with pytest.raises(DeployError, match='TURNSTILE_SITE_KEY'):
         deploy_config.page_config(settings, {'FEEDBACK_URL': 'https://feedback.example.workers.dev'})
+
+
+def test_the_page_is_given_the_hardcover_client_id_from_the_environment():
+    settings = deploy_config.write_settings({'REQUIRE_PASSCODE': 'false'}, template())
+    made_up = '00000000-1111-2222-3333-444444444444'
+    config = deploy_config.page_config(settings, {'HARDCOVER_CLIENT_ID': made_up})
+    assert config['hardcoverClientId'] == made_up
+
+
+def test_a_hardcover_client_id_that_is_not_one_fails_the_deploy():
+    settings = deploy_config.write_settings({'REQUIRE_PASSCODE': 'false'}, template())
+    with pytest.raises(DeployError, match='HARDCOVER_CLIENT_ID'):
+        deploy_config.page_config(settings, {'HARDCOVER_CLIENT_ID': 'x y'})
 
 
 def test_the_command_line_writes_both_files(tmp_path, monkeypatch, private_pem, capsys):

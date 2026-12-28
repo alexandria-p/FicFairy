@@ -305,7 +305,10 @@ export class DropboxSession {
   async restore(): Promise<void> {
     if (!this.appKey) return;
 
-    if (this.browser.getPending()) {
+    // the way back from Hardcover's sign-in carries `iss`; Dropbox's never does - that code is
+    // Hardcover's to spend (`HardcoverSession.restore`)
+    const back = new URL(this.browser.currentUrl()).searchParams.has('iss');
+    if (this.browser.getPending() && !back) {
       await this.completeSignIn();
       return;
     }

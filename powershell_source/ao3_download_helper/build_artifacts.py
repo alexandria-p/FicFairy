@@ -16,6 +16,7 @@ import argparse
 import ast
 import configparser
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -314,6 +315,26 @@ def feedback_config(environ) -> dict:
     return {'feedbackUrl': url, 'turnstileSiteKey': key}
 
 
+# FicFairy's Hardcover app, for Sync with Hardcover - from the environment the build is given (the
+# deploy reads it from the repository's Actions settings). A public client id by design: every
+# sign-in address carries it. Never written into the repository; none leaves the page with no sync
+ENV_HARDCOVER_CLIENT_ID = 'HARDCOVER_CLIENT_ID'
+HARDCOVER_CLIENT_ID = re.compile(r'^[A-Za-z0-9-]{8,64}$')
+
+
+def hardcover_config(environ) -> dict:
+    """The page's `hardcoverClientId`, or '' for a page with no Sync with Hardcover.
+
+    Anything that is not shaped like a client id fails the build rather than ship a sign-in that
+    could never work.
+    """
+
+    value = (environ.get(ENV_HARDCOVER_CLIENT_ID) or '').strip()
+    if value and not HARDCOVER_CLIENT_ID.match(value):
+        raise ValueError(f'{ENV_HARDCOVER_CLIENT_ID} is not a client id')
+    return {'hardcoverClientId': value}
+
+
 def write_page_config(build_dir: Path, version: str = '', repository: str = '') -> Path | None:
     """Point the bundled page at the helper settings.ini names.
 
@@ -346,7 +367,8 @@ def write_page_config(build_dir: Path, version: str = '', repository: str = '') 
     path.write_text(json.dumps({'helperUrl': helper_url.strip().rstrip('/'),
                                 'requirePasscode': require, 'publicKey': '',
                                 'version': version, 'releasesRepo': repository,
-                                **feedback_config(os.environ)}, indent=2) + '\n',
+                                **feedback_config(os.environ),
+                                **hardcover_config(os.environ)}, indent=2) + '\n',
                     encoding='utf-8')
     return path
 

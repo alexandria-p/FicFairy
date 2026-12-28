@@ -31,6 +31,9 @@
 @if (note()) {
   <p class="meta-line note">{{ note() }}<ng-content select="[noteAction]" /></p>
 }
+@if (hardcoverNote()) {
+  <p class="meta-line hardcover-note" role="note">{{ hardcoverNote() }}</p>
+}
 <!-- whatever the page puts under the heading - on the Works tab, its run buttons -->
 <ng-content select="[listingActions]" />
 
@@ -488,6 +491,11 @@
                 }
               }
             </span>
+            <!-- synced with Hardcover: from the library's sync file, never a request -->
+            @if (syncedOf(work)) {
+              <a class="origin-icon hardcover-icon" [href]="hardcoverLink(work)" target="_blank" rel="noopener"
+                 [attr.aria-label]="syncedTitle(work)" [title]="syncedTitle(work)"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.3 8a5.3 5.3 0 0 1-9.5 3.2M2.7 8a5.3 5.3 0 0 1 9.5-3.2M12.3 2v2.8H9.5M3.7 14v-2.8h2.8"/></svg></a>
+            }
           </p>
             @if (work.retrieved_from; as mirror) {
               <span class="badge mirror"
@@ -816,6 +824,17 @@
                     </button>
                   </li>
                 }
+                @if (hardcoverOffered() && canSync(work)) {
+                  <li role="none">
+                    <button type="button" role="menuitem" class="hardcover-now"
+                      [class.unavailable]="hardcoverHeld()"
+                      [attr.aria-disabled]="hardcoverHeld()"
+                      [title]="hardcoverHeldTitle()"
+                      (click)="syncNow(work)">
+                      Sync with Hardcover
+                    </button>
+                  </li>
+                }
                 @if (canSelect() && canMark(work)) {
                   <li role="none">
                     <button type="button" role="menuitem" [class.unavailable]="runGoing()"
@@ -1060,6 +1079,11 @@
             : !tickedToFetch().length ? 'Nothing ticked can be downloaded - only works can, not series or external works'
             : fetchTickedNote()"
           (click)="downloadTicked()">{{ fetchTickedLabel() }}</button>
+        @if (hardcoverOffered()) {
+          <button type="button" class="button hardcover-ticked" [disabled]="busy() || hardcoverHeld() || !tickedToSync().length"
+            [title]="hardcoverHeldTitle() || (!tickedToSync().length ? 'Nothing ticked can be synced - only indexed works can, not series, external works or files with no index entry' : syncTickedNote())"
+            (click)="syncTicked()">{{ syncTickedLabel() }}</button>
+        }
         @if (tickedForSkins().length) {
           <button type="button" class="button skins-ticked" [disabled]="busy() || runGoing()"
             [title]="runGoing() ? 'Unavailable while a run is already in progress' : fetchTickedNote()"

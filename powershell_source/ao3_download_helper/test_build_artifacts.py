@@ -6,6 +6,8 @@ in producing the bundle belongs together.
 
 import importlib.util
 import json
+import subprocess
+import re
 import os
 from pathlib import Path
 
@@ -401,6 +403,7 @@ def test_build_leaves_the_web_folder_alone_when_skipping_it(fake_root):
 def test_the_page_is_pointed_at_the_helper_settings_ini_names(fake_root, monkeypatch):
     monkeypatch.delenv(build_artifacts.ENV_FEEDBACK_URL, raising=False)
     monkeypatch.delenv(build_artifacts.ENV_TURNSTILE_SITE_KEY, raising=False)
+    monkeypatch.delenv(build_artifacts.ENV_HARDCOVER_CLIENT_ID, raising=False)
     web = bundle(fake_root) / build_artifacts.WEB_FOLDER
     web.mkdir(parents=True)
     config_dir(fake_root).mkdir(parents=True)
@@ -413,7 +416,7 @@ def test_the_page_is_pointed_at_the_helper_settings_ini_names(fake_root, monkeyp
     # a bundle built on this computer has no version, so its page never looks for a newer one
     assert written == {'helperUrl': 'http://127.0.0.1:4500', 'requirePasscode': True,
                        'publicKey': '', 'version': '', 'releasesRepo': '',
-                       'feedbackUrl': '', 'turnstileSiteKey': ''}
+                       'feedbackUrl': '', 'turnstileSiteKey': '', 'hardcoverClientId': ''}
 
 
 def test_the_feedback_form_needs_both_its_address_and_its_bot_check_key_or_neither():
@@ -429,6 +432,52 @@ def test_the_feedback_form_is_only_sent_over_https():
     with pytest.raises(ValueError, match='https'):
         build_artifacts.feedback_config(
             {'FEEDBACK_URL': 'http://f.example.workers.dev', 'TURNSTILE_SITE_KEY': '0x4AAA'})
+
+
+# region Sync with Hardcover's client id
+
+def test_a_page_built_with_no_hardcover_client_id_offers_no_sync():
+    assert build_artifacts.hardcover_config({}) == {'hardcoverClientId': ''}
+
+
+def test_the_hardcover_client_id_comes_from_the_environment_the_build_is_given():
+    made_up = '00000000-1111-2222-3333-444444444444'
+    assert build_artifacts.hardcover_config({'HARDCOVER_CLIENT_ID': f' {made_up} '}) == {
+        'hardcoverClientId': made_up}
+
+
+def test_a_hardcover_client_id_that_is_not_one_fails_the_build():
+    with pytest.raises(ValueError, match='HARDCOVER_CLIENT_ID'):
+        build_artifacts.hardcover_config({'HARDCOVER_CLIENT_ID': 'not one; <script>'})
+
+
+def test_the_bundled_page_is_given_the_hardcover_client_id(fake_root, monkeypatch):
+    made_up = '00000000-1111-2222-3333-444444444444'
+    monkeypatch.setenv(build_artifacts.ENV_HARDCOVER_CLIENT_ID, made_up)
+    web = bundle(fake_root) / build_artifacts.WEB_FOLDER
+    web.mkdir(parents=True)
+
+    build_artifacts.build(fake_root, skip_web=True)
+
+    written = json.loads((web / build_artifacts.PAGE_CONFIG_FILE).read_text(encoding='utf-8'))
+    assert written['hardcoverClientId'] == made_up
+
+
+def test_no_hardcover_client_id_is_written_into_the_repository():
+    # the owner's instruction: it reaches builds from the deployment's settings alone
+    root = Path(__file__).resolve().parents[2]
+    tracked = subprocess.run(['git', 'ls-files'], cwd=root, capture_output=True, text=True).stdout.split()
+    pattern = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.I)
+    allowed = {'00000000-1111-2222-3333-444444444444'}
+    for name in tracked:
+        path = root / name
+        if path.suffix not in {'.ts', '.py', '.json', '.yml', '.html', '.md', '.ini', '.js'}: continue
+        if not path.is_file() or 'node_modules' in name or name.endswith('lock.json'): continue
+        found = set(pattern.findall(path.read_text(encoding='utf-8', errors='ignore'))) - allowed
+        hardcover = [x for x in found if 'hardcover' in path.read_text(encoding='utf-8', errors='ignore').lower()]
+        assert not hardcover, f'{name} holds what looks like a client id: {hardcover}'
+
+# endregion
 
 
 def test_a_settings_ini_without_the_keys_points_the_page_at_this_computer(fake_root):

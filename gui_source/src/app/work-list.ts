@@ -1,4 +1,8 @@
-import { HIDE_WARNING_KEY } from './preferences';
+import { HIDE_WARNING_KEY, shownTime } from './preferences';
+import { HardcoverSession } from './hardcover';
+import { HardcoverState } from './hardcover-state';
+import { DummyData } from './dummy-data';
+import { WorkSync, bookUrl, lastSynced } from './hardcover-sync';
 import { VisitLog } from './visit-log';
 import { LOOSE_PREFIX } from './unindexed-works';
 import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
@@ -589,6 +593,76 @@ export class WorkList {
   }
   /** a run reads and writes the index: marking by hand waits until it has ended */
   protected readonly runGoing = computed(() => this.jobs.activeRuns().length > 0);
+
+  // region Sync with Hardcover
+
+  private readonly hardcoverSession = inject(HardcoverSession);
+  private readonly hardcover = inject(HardcoverState);
+  /** only a copy built with FicFairy's Hardcover app, and never for a guest */
+  protected readonly hardcoverOffered = computed(() => this.hardcoverSession.configured() && !this.guest());
+  private readonly dummyData = inject(DummyData);
+  /**
+   * a sync or a run is going - neither starts beside the other - or debug mode's dummy data is
+   * on screen: a sync reaches Hardcover for real, and would put made-up fics on a real profile
+   */
+  protected readonly hardcoverHeld = computed(() => this.runGoing() || this.hardcover.busy() || this.dummyData.active());
+  protected readonly hardcoverHeldTitle = computed(() =>
+    this.runGoing()
+      ? 'Unavailable while a run is already in progress'
+      : this.hardcover.busy()
+        ? 'A sync with Hardcover is already going'
+        : this.dummyData.active()
+          ? 'Held while debug mode shows dummy data - turn it off in User settings'
+          : '',
+  );
+  /** the Works tab's note on the last sync, while it left fics waiting for a fic page */
+  protected readonly hardcoverNote = computed(() => (this.countBookmarks() && this.hardcoverOffered() ? this.hardcover.waitingNote() : ''));
+
+  /** an indexed work with a number: the only thing that has a Hardcover fic page to sync */
+  protected canSync(work: Bookmark): boolean {
+    return !!work.id && isWorkEntry(work) && !work.placeholder && !work.unindexed && !work.error;
+  }
+
+  protected syncedOf(work: Bookmark): WorkSync | undefined {
+    return this.canSync(work) ? this.hardcover.synced().get(work.id!) : undefined;
+  }
+
+  protected syncedTitle(work: Bookmark): string {
+    const at = lastSynced(this.syncedOf(work));
+    return at ? `Synced with Hardcover on ${shownTime(at)}` : 'Synced with Hardcover';
+  }
+
+  protected hardcoverLink(work: Bookmark): string {
+    const synced = this.syncedOf(work);
+    return synced ? bookUrl(synced) : '';
+  }
+
+  protected readonly tickedToSync = computed(() =>
+    this.selectedShown().filter((work) => this.canSync(work)).map((work) => work.id!),
+  );
+  protected readonly syncTickedLabel = computed(() => {
+    const n = this.tickedToSync().length;
+    return `Sync ${n} ${n === 1 ? 'work' : 'works'} with Hardcover`;
+  });
+  protected readonly syncTickedNote = computed(() =>
+    this.selectedShown().length > this.tickedToSync().length
+      ? 'Only indexed works are synced - series, external works and files with no index entry are left out'
+      : '',
+  );
+
+  protected syncTicked(): void {
+    if (this.hardcoverHeld() || !this.tickedToSync().length) return;
+    this.visit.note(`Sync with Hardcover asked for ${this.tickedToSync().length} ticked work(s)`);
+    this.jobs.hardcoverAsked.set(this.tickedToSync());
+  }
+
+  protected syncNow(work: Bookmark): void {
+    if (this.hardcoverHeld() || !this.canSync(work)) return;
+    this.menuFor.set(null);
+    this.jobs.hardcoverAsked.set([work.id!]);
+  }
+
+  // endregion
   protected readonly markProblem = signal('');
 
   /** whether an entry can be marked by hand: anything with an index file of its own */
