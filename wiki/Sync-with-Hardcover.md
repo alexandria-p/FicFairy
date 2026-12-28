@@ -8,7 +8,7 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
 
 ## What it does for each fic
 
-- **Finds the fic on Hardcover** by its title and author. If it is not there, it **adds it to Hardcover's database**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with the fic's summary and its fandoms as the description.
+- **Finds the fic on Hardcover** by its title and author. If it is not there, it **adds it to Hardcover's database**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with its summary as the description, then its fandoms in brackets - for example *(Heated Rivalry, Hockey RPF fanfiction)*.
 - **Adds it to your profile** as *Read*, at the privacy you choose (only you, to begin with).
 - **Rates it**, if you tick *Rate from bookmark tags*: a bookmark tag like `4`, `4.5`, `4 stars` or `⭐⭐⭐⭐`. Two tags that disagree give no rating, and the sync says so.
 - **Puts your bookmark comment in its private notes.** It is not posted as a review.

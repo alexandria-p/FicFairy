@@ -187,8 +187,9 @@ describe('Hardcover sync', () => {
 
   it("describes a created fic page by its summary, a blank line, then its fandoms' fanfiction", () => {
     expect(descriptionFor(work('1', { fandoms: ['Heated Rivalry', 'Hockey RPF'] }))).toBe(
-      'A summary.\n\nHeated Rivalry, Hockey RPF fanfiction',
+      'A summary.\n\n(Heated Rivalry, Hockey RPF fanfiction)',
     );
+    expect(descriptionFor(work('2', { fandoms: [], summary: '' }))).toBe('(Fanfiction)');
   });
 
   it('sends the comment as private notes, and fic, the fandoms and rec as private tags', () => {
@@ -275,7 +276,7 @@ describe('Hardcover sync', () => {
     expect(insert).not.toContain('isbn');
     const update = fake.mutations.find((q) => q.includes('update_book('))!;
     expect(update).toContain(`book_category_id: ${FAN_FICTION}`);
-    expect(update).toContain('description: "A summary.\\n\\nHeated Rivalry fanfiction"');
+    expect(update).toContain('description: "A summary.\\n\\n(Heated Rivalry fanfiction)"');
     expect(made.notFiled).toEqual([]);
 
     fake.categoryAfterUpdate = 1;

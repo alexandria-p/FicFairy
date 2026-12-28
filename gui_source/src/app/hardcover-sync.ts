@@ -238,11 +238,11 @@ export function plainText(html: string): string {
     .trim();
 }
 
-/** a created fic page's description: the summary, a blank line, then `<fandoms> fanfiction` */
+/** a created fic page's description: the summary, a blank line, then `(<fandoms> fanfiction)`, the fandoms comma-separated */
 export function descriptionFor(work: Bookmark): string {
   const fandoms = (work.fandoms ?? []).join(', ');
   const summary = plainText(work.summary ?? '');
-  const tail = fandoms ? `${fandoms} fanfiction` : 'Fanfiction';
+  const tail = fandoms ? `(${fandoms} fanfiction)` : '(Fanfiction)';
   return summary ? `${summary}\n\n${tail}` : tail;
 }
 
