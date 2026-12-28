@@ -378,6 +378,12 @@ function statusWord(status: ReadingStatus): string {
   return status === STATUS_READ ? 'read' : (READING_STATUSES.find((s) => s.id === status)?.label.toLowerCase() ?? 'status');
 }
 
+/** each tag once, case and spacing aside, in the order given */
+function sameOnce(tags: string[]): string[] {
+  const seen = new Set<string>();
+  return tags.map((tag) => tag.trim()).filter((tag) => tag && !seen.has(norm(tag)) && !!seen.add(norm(tag)));
+}
+
 /** a fic's own AO3 tags, in AO3's order: fandoms, relationships, characters, then additional tags */
 export function ficTagsOf(work: Bookmark): string[] {
   const t = work.tags;
@@ -415,7 +421,8 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
     entry: journal ? text : null,
     tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
     lists: [...new Set(lists)],
-    bookTags: options.ficTags ? ficTagsOf(work) : null,
+    // the book's tags: the fic's own, and the reader's bookmark tags too when those are copied
+    bookTags: options.ficTags ? sameOnce([...ficTagsOf(work), ...(options.journal ? ownTags : [])]) : null,
   };
 }
 
@@ -443,6 +450,8 @@ function fieldPrints(payload: Payload, options: SyncOptions): Record<string, str
     ...(payload.bookTags === null ? {} : { ficTags: fingerprint(payload.bookTags) }),
     // Read, as every sync before the choice was, adds nothing - or every fic would be sent again
     ...((options.status ?? STATUS_READ) === STATUS_READ ? {} : { status: fingerprint(options.status) }),
+    // tags held back from fics already on the profile: turning that off again looks at every fic once more
+    ...(options.tagExisting === false && !options.onlyNew ? { heldTags: 'held' } : {}),
   };
 }
 
@@ -1131,7 +1140,9 @@ export class HardcoverSync {
     const before = record.fields ?? {};
     // a field the bookmark has not changed since it was last sent is left as Hardcover has it,
     // so a change made by hand on Hardcover stays
-    const changedSince = (field: string) => before[field] !== prints[field];
+    // a field whose tags were held back is kept as held, so it is sent with its tags once they may be added
+    const held = (field: string) => `held:${prints[field]}`;
+    const changedSince = (field: string) => before[field] !== prints[field] && !(keepTags && before[field] === held(field));
     const changed: string[] = [];
     let failed = '';
     const fail = (what: string) => (error: string): void => {
@@ -1277,7 +1288,10 @@ export class HardcoverSync {
       this.fail(work, failed);
       return;
     }
-    record.fields = prints;
+    // what was sent, as it was sent: tags held back are marked so, and go up once new tags may be added
+    record.fields = keepTags
+      ? { ...prints, journal: held('journal'), ...(prints['ficTags'] ? { ficTags: held('ficTags') } : {}) }
+      : prints;
     record.sent = fingerprint(prints);
     if (changed.length) {
       record.syncs = [...(record.syncs ?? []), { at: new Date(this.now()).toISOString(), did: made ? 'made' : 'updated', changed }];

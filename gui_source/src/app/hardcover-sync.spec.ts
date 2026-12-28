@@ -506,6 +506,20 @@ describe('Hardcover sync', () => {
     expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
   });
 
+  it("gives the book the bookmark tags too when both are copied - never a rating or rec, and each once", () => {
+    const fic = work('1', { bookmark_rec: true, bookmark_tags: ['comfort', '4 stars', 'rec', 'fluff'] });
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, ficTags: true }).bookTags).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, ficTags: true, bookmarkTags: true }).bookTags).toEqual([
+      'Heated Rivalry',
+      'A/B',
+      'A',
+      'B',
+      'Fluff',
+      'comfort',
+    ]);
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true }).bookTags).toBeNull();
+  });
+
   it("fetches a synced fic's book page address when it was saved without one - and asks nothing once known", async () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: '', title: 'Fic 1', authors: ['author1'] }];
@@ -561,6 +575,37 @@ describe('Hardcover sync', () => {
     const upserts = fake.mutations.flatMap((q) => q.split(/m\d+: /)).filter((q) => q.includes('upsert_tags'));
     expect(upserts).toHaveLength(1);
     expect(upserts[0]).toContain('upsert_tags(id: 3,');
+  });
+
+  it('adds the tags it held back once new tags may be added again, and leaves alone what it already tagged', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [1, 2].map((n) => ({ id: n, slug: `fic-${n}`, title: `Fic ${n}`, authors: [`author${n}`] }));
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
+    fake.taggings = [{ taggable_id: 1, spoiler: false, tag: { tag: 'Heated Rivalry', tag_category: { category: 'Tag' } } }];
+    const store = new MemoryStore();
+    const fic = (id: string) => work(id, { bookmark_notes: 'yes', bookmark_tags: ['comfort'] });
+    const options = { ficTags: true, bookmarkTags: true };
+    await sync(fake, store, { ...options, tagExisting: false }).run([fic('1'), fic('2')]);
+    // held again: nothing to send while the setting stays
+    fake.userBooks.push({ id: 51, book_id: 2, status_id: 3, rating: null, privacy_setting_id: 3 });
+    fake.requests = [];
+    const again = await sync(fake, store, { ...options, tagExisting: false }).run([fic('1'), fic('2')]);
+    expect(again.unchanged).toBe(2);
+    expect(fake.mutations).toEqual([]);
+    // allowed again: fic 1 gets the tags held back - only those not on Hardcover already - and fic 2 nothing new
+    fake.requests = [];
+    await sync(fake, store, options).run([fic('1'), fic('2')]);
+    const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
+    const note = sent.find((q) => q.includes('update_reading_journal('))!;
+    expect(note).toContain('tag: "comfort"');
+    expect(sent.filter((q) => q.includes('update_reading_journal('))).toHaveLength(1);
+    const upsert = sent.filter((q) => q.includes('upsert_tags'));
+    expect(upsert).toHaveLength(1);
+    expect(upsert[0]).toContain('upsert_tags(id: 1,');
+    expect(upsert[0]).toContain('tag: "Heated Rivalry"');
+    expect(upsert[0]).toContain('tag: "Fluff"');
+    expect(upsert[0]).toContain('tag: "comfort"');
+    expect(upsert[0].match(/Heated Rivalry/g)).toHaveLength(1);
   });
 
   it("updates the sync's own note on a fic already there without touching its tags, when asked", async () => {
