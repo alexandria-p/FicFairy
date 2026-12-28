@@ -19,7 +19,7 @@
  * stops the making at once and is never retried.
  */
 
-import { Bookmark, isWorkEntry } from './bookmarks';
+import { Bookmark, dateStamp, isComplete, isWorkEntry } from './bookmarks';
 import { HARDCOVER_SITE, HardcoverAccount, HardcoverApi, HardcoverError, HardcoverStopped } from './hardcover';
 import { LibraryStore } from './library-store';
 
@@ -231,6 +231,10 @@ export interface SyncResult {
   booksMadeIds?: string[];
   /** books already on Hardcover with no description, given the fic's - absent on a file from before */
   describedIds?: string[];
+  /** books already on Hardcover, by the same author, moved into the Fan Fiction category - absent on a file from before */
+  filedIds?: string[];
+  /** books already on Hardcover, by the same author, given the fic's series - absent on a file from before */
+  seriesAddedIds?: string[];
   limitReached: boolean;
   /** fics that need a fic page this sync could not make: the daily limit, or not asked to */
   waiting: SyncProblem[];
@@ -247,6 +251,8 @@ export interface SyncFile {
   lists: Record<string, number>;
   /** the authors the sync made, by name, so a second fic by one is not given another */
   authors: Record<string, number>;
+  /** the series the sync made or used, by AO3 series id, so a second fic of one joins the same */
+  series?: Record<string, number>;
   works: Record<string, WorkSync>;
   last?: SyncResult;
 }
@@ -285,6 +291,7 @@ export function readSyncFile(text: string | null, account: HardcoverAccount): Sy
     if (raw && typeof raw === 'object') {
       if (raw.lists && typeof raw.lists === 'object') file.lists = raw.lists;
       if (raw.authors && typeof raw.authors === 'object') file.authors = raw.authors;
+      if (raw.series && typeof raw.series === 'object') file.series = raw.series;
       if (raw.works && typeof raw.works === 'object') {
         for (const [id, work] of Object.entries(raw.works)) {
           if (work && typeof work === 'object' && typeof work.book_id === 'number') file.works[id] = work;
@@ -552,7 +559,11 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
     ].map(norm),
   );
   // "No Archive Warnings Apply" says there is none to give
-  const warnings = options.bookWarnings ? sameOnce(work.warnings ?? []).filter((w) => !/^no archive warnings/i.test(w)) : [];
+  // an Explicit rating is a content warning too
+  const explicit = /^explicit$/i.test(work.tags?.rating ?? '') ? ['Explicit'] : [];
+  const warnings = options.bookWarnings
+    ? sameOnce([...explicit, ...(work.warnings ?? []).filter((w) => !/^no archive warnings/i.test(w))])
+    : [];
   return {
     bookWarnings: warnings,
     spoilers: sameOnce(bookmarked).filter((tag) => !notSpoilers.has(norm(tag))),
@@ -759,6 +770,8 @@ interface UserBook {
 export class HardcoverSync {
   private file!: SyncFile;
   private filing: Filing | null = null;
+  /** works whose book this sync made - filed already, so never looked at again in the same sync */
+  private readonly madeNow = new Set<string>();
   private readonly result: SyncResult;
   /** the status every fic is set to - Read for options saved before the choice */
   private get status(): ReadingStatus {
@@ -789,6 +802,8 @@ export class HardcoverSync {
       updatedIds: [],
       booksMadeIds: [],
       describedIds: [],
+      filedIds: [],
+      seriesAddedIds: [],
       limitReached: false,
       waiting: [],
       failures: [],
@@ -844,7 +859,7 @@ export class HardcoverSync {
       this.result.unchanged = candidates.length - todo.length;
       if (this.result.unchanged) say(`${this.result.unchanged} fics unchanged since they were last synced - passed over.`);
       if (!todo.length) {
-        await this.fillDescriptions(candidates);
+        await this.fillDescriptions(candidates, new Set());
         this.result.finished = true;
         return this.result;
       }
@@ -856,7 +871,7 @@ export class HardcoverSync {
       // profile entries go in the same order fics are added in, so a sync stopped part-way has done the ones that matter most
       const ready = creationOrder(todo, this.options).filter((w) => books.has(w.id!));
       await this.syncEntries(ready, books, payloads);
-      await this.fillDescriptions(candidates);
+      await this.fillDescriptions(candidates, new Set(todo.map((w) => w.id!)));
       // the last chance in this sync for a new book's page address - asked only if one is missing
       await this.fillSlugs();
       this.result.finished = true;
@@ -1081,6 +1096,8 @@ export class HardcoverSync {
         contributions: authors.map((author_id) => ({ author_id })),
         reading_format_id: filing.reading_format_id,
         edition_format: filing.edition_format || undefined,
+        // a finished fic was released when AO3 last updated it
+        release_date: isComplete(work) ? dateStamp(work.date_updated ?? '') || undefined : undefined,
       };
       const data = await this.api.query<{ insert_book: Made }>(
         `mutation { insert_book(edition: ${gql({ dto })}) { id created throttled errors edition { book { id slug } } } }`,
@@ -1097,7 +1114,12 @@ export class HardcoverSync {
         type Updated = { errors: string[] | null; book: { book_category_id: number | null; slug: string | null } | null };
         const updated = await this.api.query<{ update_book: Updated }>(
           `mutation { update_book(id: ${book.id}, book: ${gql({
-            dto: { description: descriptionFor(work), book_category_id: FAN_FICTION, literary_type_id: filing.literary_type_id },
+            dto: {
+              description: descriptionFor(work),
+              book_category_id: FAN_FICTION,
+              literary_type_id: filing.literary_type_id,
+              series: (await this.seriesFor(work, authors)) ?? undefined,
+            },
           })}) { errors book { book_category_id slug } } }`,
         );
         // a new book's page address may only be set once the book is: this answer is the next chance
@@ -1108,6 +1130,7 @@ export class HardcoverSync {
           this.report.line(`work ${work.id}: added to Hardcover's database, but not filed as Fan Fiction${why ? ` (${why})` : ''} - set it by hand on Hardcover`);
         }
         this.track(work.id!, { book_id: book.id, slug: book.slug ?? '', created_at: new Date(this.now()).toISOString(), described: true });
+        this.madeNow.add(work.id!);
         this.report.line(`work ${work.id}: added ${work.title} to Hardcover's database`);
       }
       return { found: { id: book.id, slug: book.slug ?? '' }, created };
@@ -1119,52 +1142,134 @@ export class HardcoverSync {
   }
 
   /**
-   * A fic's book already on Hardcover with no description is given the one a made book gets -
-   * filling an empty field, which `write:catalog:append` allows. Not a new book, so not counted
-   * toward the 50 a day. Each book is looked at once (`described`), so a sync after costs nothing.
+   * The series a fic is part of on AO3, as Hardcover's book series: one the sync made or used
+   * before, one of that name by one of the fic's authors, or a new one. A series that cannot be
+   * made is left off, said in the log - the book is still made.
    */
-  private async fillDescriptions(works: Bookmark[]): Promise<void> {
+  private async seriesFor(work: Bookmark, authors: number[]): Promise<{ series_id: number; position?: number }[] | null> {
+    const parts = (work.series ?? []).filter((s) => s.id && s.title);
+    if (!parts.length) return null;
+    const known = (this.file.series ??= {});
+    const out: { series_id: number; position?: number }[] = [];
+    for (const part of parts) {
+      try {
+        let id = known[part.id];
+        if (!id && authors.length) {
+          const data = await this.api.query<{ series: { id: number }[] }>(
+            'query ($name: String!, $authors: [Int!]) { series(where: {name: {_eq: $name}, author_id: {_in: $authors}}, limit: 1) { id } }',
+            { name: part.title, authors },
+          );
+          id = data.series?.[0]?.id ?? 0;
+        }
+        if (!id) {
+          const made = await this.api.query<{ insert_serie: { id: number | null; errors: string[] | null } }>(
+            `mutation { insert_serie(object: ${gql({ name: part.title, author_id: authors[0] })}) { id errors } }`,
+          );
+          id = made.insert_serie?.id ?? 0;
+          if (!id) throw new HardcoverError((made.insert_serie?.errors ?? []).join('; ') || 'Hardcover made no series.');
+          this.report.line(`work ${work.id}: added the series ${part.title} to Hardcover's database`);
+        }
+        known[part.id] = id;
+        out.push(part.part ? { series_id: id, position: part.part } : { series_id: id });
+      } catch (error) {
+        if (error instanceof HardcoverStopped) throw error;
+        this.report.line(`work ${work.id}: could not add it to the series ${part.title} on Hardcover (${describe(error)})`);
+      }
+    }
+    return out.length ? out : null;
+  }
+
+  /**
+   * A fic's book already on Hardcover is filed as a made one is - its description when it has
+   * none, and the Fan Fiction category - **only when its author is the fic's**, so a published
+   * book of the same title is never touched. Editing an existing book, not making one, so none of
+   * it counts toward the 50 a day. Each book is looked at once (`described`), so a sync after
+   * costs nothing.
+   */
+  private async fillDescriptions(works: Bookmark[], changed: Set<string>): Promise<void> {
+    // a fic changed since its last sync is looked at again: it may have joined a series
     const targets = works.filter((w) => {
       const known = this.file.works[w.id!];
-      return known?.book_id && !known.described;
+      return known?.book_id && !this.madeNow.has(w.id!) && (!known.described || changed.has(w.id!));
     });
     if (!targets.length) return;
+    type Row = {
+      id: number;
+      title: string;
+      description: string | null;
+      book_category_id: number | null;
+      contributions: { author: { id: number; name: string } | null }[];
+      book_series: { id: number }[];
+    };
     const batch = new Batch(this.api);
-    let filled = 0;
+    let described = 0;
+    let filed = 0;
     for (const group of chunks(targets, LOOKUP_CHUNK)) {
       const ids = [...new Set(group.map((w) => this.file.works[w.id!].book_id))];
-      const data = await this.api.query<{ books: { id: number; description: string | null }[] }>(
-        'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id description } }',
+      const data = await this.api.query<{ books: Row[] }>(
+        'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id title description book_category_id contributions { author { id name } } book_series { id } } }',
         { ids },
       );
-      const rows = new Map((data.books ?? []).map((b) => [b.id, b.description ?? '']));
+      const rows = new Map((data.books ?? []).map((b) => [b.id, b]));
       for (const work of group) {
         const record = this.file.works[work.id!];
-        if (!rows.has(record.book_id)) continue; // not read: asked about again next time
-        if (rows.get(record.book_id)!.trim()) {
+        const row = rows.get(record.book_id);
+        if (!row) continue; // not read: asked about again next time
+        const names = (row.contributions ?? []).map((c) => c.author?.name ?? '');
+        if (!sameBook(row.title ?? '', names, work)) {
+          record.described = true;
+          this.report.line(`work ${work.id}: its book on Hardcover is not by ${(work.authors ?? []).join(', ') || 'the same author'} - its description and category left alone`);
+          continue;
+        }
+        const dto: { description?: string; book_category_id?: number; series?: { series_id: number; position?: number }[] } = {};
+        const description = descriptionFor(work);
+        if (!(row.description ?? '').trim() && description.trim()) dto.description = description;
+        if (row.book_category_id !== FAN_FICTION) dto.book_category_id = FAN_FICTION;
+        if ((work.series ?? []).length && !(row.book_series ?? []).length) {
+          // the series is the book's own author's - never a new author made for it
+          const mine = new Set((work.authors ?? []).map(norm));
+          const authors = (row.contributions ?? []).filter((c) => c.author && mine.has(norm(c.author.name))).map((c) => c.author!.id);
+          const series = await this.seriesFor(work, authors);
+          if (series) {
+            dto.series = series;
+            row.book_series = series.map((x) => ({ id: x.series_id }));
+          }
+        }
+        if (!Object.keys(dto).length) {
           record.described = true;
           continue;
         }
-        const description = descriptionFor(work);
-        if (!description.trim()) continue;
-        rows.set(record.book_id, description); // a second fic on the same book is not sent again
+        // a second fic on the same book is not sent again
+        if (dto.description) row.description = dto.description;
+        row.book_category_id = FAN_FICTION;
         await batch.add(
-          `update_book(id: ${record.book_id}, book: ${gql({ dto: { description } })}) { errors book { id } }`,
+          `update_book(id: ${record.book_id}, book: ${gql({ dto })}) { errors book { id } }`,
           (answer, error) => {
             const why = error || ((answer?.['errors'] as string[] | null) ?? []).join('; ');
             if (why || !answer) {
-              this.report.line(`work ${work.id}: its book on Hardcover has no description, and one could not be added${why ? ` (${why})` : ''}`);
+              const what = [dto.description && 'a description', dto.book_category_id && 'the Fan Fiction category', dto.series && 'its series'].filter(Boolean).join(', ');
+              this.report.line(`work ${work.id}: its book on Hardcover could not be given ${what}${why ? ` (${why})` : ''}`);
               return;
             }
             record.described = true;
-            this.result.describedIds!.push(work.id!);
-            filled++;
+            if (dto.description) {
+              this.result.describedIds!.push(work.id!);
+              described++;
+            }
+            if (dto.book_category_id) {
+              this.result.filedIds!.push(work.id!);
+              filed++;
+            }
+            if (dto.series) this.result.seriesAddedIds!.push(work.id!);
           },
         );
       }
     }
     await batch.flush();
-    if (filled) this.report.line(`${filled} ${filled === 1 ? 'book' : 'books'} already on Hardcover had no description - added the fic's.`);
+    if (described) this.report.line(`${described} ${described === 1 ? 'book' : 'books'} already on Hardcover had no description - added the fic's.`);
+    const joined = this.result.seriesAddedIds!.length;
+    if (joined) this.report.line(`${joined} ${joined === 1 ? 'book' : 'books'} already on Hardcover added to the fic's series.`);
+    if (filed) this.report.line(`${filed} ${filed === 1 ? 'book' : 'books'} already on Hardcover moved into the Fan Fiction category.`);
   }
 
   // endregion

@@ -443,6 +443,18 @@
                   description - the fic's summary was added.
                 </li>
               }
+              @if (r.filedIds?.length) {
+                <li>
+                  {{ r.filedIds!.length }} {{ r.filedIds!.length === 1 ? 'book' : 'books' }} already on Hardcover, by the fic's
+                  author, moved into the Fan Fiction category.
+                </li>
+              }
+              @if (r.seriesAddedIds?.length) {
+                <li>
+                  {{ r.seriesAddedIds!.length }} {{ r.seriesAddedIds!.length === 1 ? 'book' : 'books' }} already on Hardcover added
+                  to the fic's series.
+                </li>
+              }
               @if (r.waiting.length) {
                 <li class="waiting">
                   @if (r.limitReached) {

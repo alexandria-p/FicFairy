@@ -103,6 +103,8 @@ export class History {
         { label: 'Updated on Hardcover', ids: run.hardcover.updated ?? [] },
         { label: "Newly added to Hardcover's database", ids: run.hardcover.booksMade ?? [] },
         { label: 'Description added to the book on Hardcover', ids: run.hardcover.described ?? [] },
+        { label: 'Book moved into Fan Fiction on Hardcover', ids: run.hardcover.filed ?? [] },
+        { label: 'Series added to the book on Hardcover', ids: run.hardcover.seriesAdded ?? [] },
         { label: 'Skipped (already in your Hardcover)', ids: run.hardcover.skipped ?? [] },
       ];
     }

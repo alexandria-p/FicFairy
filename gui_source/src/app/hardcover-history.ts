@@ -39,6 +39,9 @@ export interface HardcoverRunInfo {
   booksMade: string[];
   /** books already on Hardcover given a description - absent on a record from before */
   described?: string[];
+  /** books already on Hardcover moved into Fan Fiction - absent on a record from before */
+  filed?: string[];
+  seriesAdded?: string[];
   /** fics the sync could not sync - Hardcover refused, or a request failed */
   failures: SyncProblem[];
   waiting: SyncProblem[];
@@ -202,6 +205,8 @@ export class SyncRecorder {
       updated: result?.updatedIds ?? [],
       booksMade: result?.booksMadeIds ?? [],
       described: result?.describedIds ?? [],
+      filed: result?.filedIds ?? [],
+      seriesAdded: result?.seriesAddedIds ?? [],
       failures: result?.failures ?? [],
       waiting: result?.waiting ?? [],
       ratingConflicts: result?.ratingConflicts ?? [],

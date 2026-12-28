@@ -65,7 +65,9 @@ class FakeHardcover {
   requests: { query: string; variables: Record<string, unknown>; cost: number }[] = [];
   /** books on Hardcover, by title */
   /** a book's description: a fake book has one unless set to '' */
-  books: { id: number; slug: string; title: string; authors: string[]; description?: string }[] = [];
+  books: { id: number; slug: string; title: string; authors: string[]; description?: string; category?: number; inSeries?: boolean }[] = [];
+  /** series on Hardcover, by name, as `series(where: {name...})` finds them */
+  series: { id: number; name: string }[] = [];
   /** how many books this account made in the last day, as Hardcover counts */
   madeToday = 0;
   /** a new book's page address only once its details are set ('update'), or only later ('later') */
@@ -119,8 +121,19 @@ class FakeHardcover {
       return {
         books: this.books
           .filter((b) => ids.includes(b.id))
-          .map((b) => ({ id: b.id, slug: b.slug, description: b.description ?? 'Already described.' })),
+          .map((b) => ({
+            id: b.id,
+            slug: b.slug,
+            title: b.title,
+            description: b.description ?? 'Already described.',
+            book_category_id: b.category ?? 5,
+            contributions: b.authors.map((name, i) => ({ author: { id: 900 + i, name } })),
+            book_series: b.inSeries ? [{ id: 1 }] : [],
+          })),
       };
+    }
+    if (query.includes('series(where: {name')) {
+      return { series: this.series.filter((x) => x.name === variables['name']).map((x) => ({ id: x.id })) };
     }
     if (query.includes('search(')) return { search: { results: { hits: [] } } };
     if (query.includes('authors(where')) return { authors: [] };
@@ -167,6 +180,10 @@ class FakeHardcover {
       }
       case 'insert_author':
         return { id, errors: null };
+      case 'insert_serie': {
+        this.series.push({ id, name: /name: "([^"]+)"/.exec(query)?.[1] ?? '' });
+        return { id, errors: null };
+      }
       case 'insert_list': {
         const listName = /name: "([^"]+)"/.exec(query)?.[1] ?? '';
         this.lists.push({ id, name: listName });
@@ -291,7 +308,7 @@ describe('Hardcover sync', () => {
     const rec = work('1', { bookmark_rec: true });
     expect(payloadFor(rec, DEFAULT_SYNC_OPTIONS).tags).toContain('rec');
     expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, journalRecTag: false }).tags).not.toContain('rec');
-    expect(payloadFor(rec, DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
+    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookWarnings: false }).bookTags).toBeNull();
     expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true }).bookTags).toEqual(['rec']);
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true }).bookTags).toEqual([]);
     expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookRecTag: true }).bookTags).toContain('rec');
@@ -327,7 +344,7 @@ describe('Hardcover sync', () => {
   });
 
   it("gives the book the kinds of AO3 tag only under its own box", () => {
-    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookCharacters: true }).bookTags).toBeNull();
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookCharacters: true, bookWarnings: false }).bookTags).toBeNull();
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalAo3Tags: false }).tags).toEqual([]);
   });
 
@@ -359,11 +376,11 @@ describe('Hardcover sync', () => {
   });
 
   it('gives the book only the kinds of AO3 tag ticked on the Library entries page', () => {
-    expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookWarnings: false }).bookTags).toBeNull();
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookCharacters: true }).bookTags).toEqual(['A', 'B']);
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookRating: true, bookAdditional: true }).bookTags).toEqual(['Explicit', 'M/M', 'Fluff']);
     // the journal's boxes say nothing about the book, and the book's nothing about the journal
-    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalCharacters: true }).bookTags).toBeNull();
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalCharacters: true, bookWarnings: false }).bookTags).toBeNull();
     expect(payloadFor(work('1', { bookmark_notes: 'x' }), { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookCharacters: true }).tags).toEqual(['Heated Rivalry']);
   });
 
@@ -436,10 +453,10 @@ describe('Hardcover sync', () => {
     other.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
     await sync(other, new MemoryStore(), { bookWarnings: true }).run([fic]);
     expect(other.mutations.join('\n')).toContain('category: "Content Warning", spoiler: false');
-    expect(payloadFor(work('1', { warnings: ['No Archive Warnings Apply'] }), { ...DEFAULT_SYNC_OPTIONS, bookWarnings: true }).bookWarnings).toEqual([]);
+    expect(payloadFor(work('1', { warnings: ['No Archive Warnings Apply'], tags: { ...work('1').tags!, rating: 'Mature' } }), { ...DEFAULT_SYNC_OPTIONS, bookWarnings: true }).bookWarnings).toEqual([]);
     expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookWarnings: false }).bookWarnings).toEqual([]);
-    // on to begin with
-    expect(payloadFor(fic, DEFAULT_SYNC_OPTIONS).bookWarnings).toEqual(warnings);
+    // on to begin with - with an Explicit rating as a warning too
+    expect(payloadFor(fic, DEFAULT_SYNC_OPTIONS).bookWarnings).toEqual(['Explicit', ...warnings]);
   });
 
   it("puts every request Hardcover refused into the sync's log", () => {
@@ -521,6 +538,82 @@ describe('Hardcover sync', () => {
     await sync(fake, store).run([work('1'), work('2')]);
     expect(fake.requests.slice(asked).some((r) => r.query.includes('description'))).toBe(false);
     expect(fake.mutations.filter((q) => q.includes('update_book('))).toHaveLength(1);
+  });
+
+  it('files a book already on Hardcover by the fic\'s author as Fan Fiction, and leaves one by someone else alone', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [
+      { id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'], description: '', category: 1 },
+      { id: 2, slug: 'fic-2', title: 'Fic 2', authors: ['author2'], description: '', category: 1 },
+    ];
+    const store = new MemoryStore();
+    const lines: string[] = [];
+    // work 2's book is known from an earlier sync - but its author is not the fic's
+    store.files.set(syncFilePath(ACCOUNT.id), JSON.stringify({ version: 1, account: ACCOUNT, lists: {}, authors: {}, works: { '2': { book_id: 2 } } }));
+    fake.books[1].authors = ['Someone Else'];
+    const result = await sync(fake, store, {}, lines).run([work('1'), work('2')]);
+    const edits = fake.mutations.flatMap((q) => q.split(/m\d+: /)).filter((q) => q.startsWith('update_book('));
+    expect(edits).toHaveLength(1);
+    expect(edits[0]).toContain('update_book(id: 1,');
+    expect(edits[0]).toContain('book_category_id: 5');
+    expect(edits[0]).toContain('A summary.');
+    expect(result.filedIds).toEqual(['1']);
+    expect(result.describedIds).toEqual(['1']);
+    expect(lines.some((l) => l.includes('work 2: its book on Hardcover is not by author2'))).toBe(true);
+    expect(fileIn(store).works['2'].described).toBe(true);
+  });
+
+  it('adds the fic\'s series to a book of the same author already on Hardcover with none, and checks it again when the fic changes', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [
+      { id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] },
+      { id: 2, slug: 'fic-2', title: 'Fic 2', authors: ['author2'], inSeries: true },
+    ];
+    const store = new MemoryStore();
+    const inSeries = (id: string, extra: Partial<Bookmark> = {}) => work(id, { series: [{ id: '55', title: 'The Saga', part: Number(id) }], ...extra });
+    await sync(fake, store, { bookWarnings: false }).run([inSeries('1'), inSeries('2')]);
+    const edits = () => fake.mutations.flatMap((q) => q.split(/m\d+: /)).filter((q) => q.includes('update_book('));
+    expect(edits()).toHaveLength(1);
+    expect(edits()[0]).toContain('update_book(id: 1,');
+    expect(edits()[0]).toContain(`series: [{series_id: ${fake.series[0].id}, position: 1}]`);
+    expect(fake.inserted('insert_author')).toBe(0); // the book's own author made the series
+
+    // unchanged: not looked at again; changed: looked at again
+    const before = fake.requests.length;
+    await sync(fake, store, { bookWarnings: false }).run([inSeries('1'), inSeries('2')]);
+    expect(fake.requests.slice(before).some((r) => r.query.includes('book_series'))).toBe(false);
+    await sync(fake, store, { bookWarnings: false }).run([inSeries('1', { bookmark_notes: 'Changed my mind.' }), inSeries('2')]);
+    expect(fake.requests.slice(before).some((r) => r.query.includes('book_series'))).toBe(true);
+  });
+
+  it('makes a finished fic\'s book released on its last AO3 update, and an unfinished one with no date', async () => {
+    const fake = new FakeHardcover();
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1', { date_updated: '14 Dec 2024' }), work('2', { chapters_published: 1, chapters_total: null })]);
+    const made = fake.mutations.filter((q) => q.includes('insert_book('));
+    expect(made.find((q) => q.includes('"Fic 1"'))).toContain('release_date: "2024-12-14"');
+    expect(made.find((q) => q.includes('"Fic 2"'))).not.toContain('release_date');
+  });
+
+  it('puts a made book into its AO3 series on Hardcover - one the sync made before, else a new one', async () => {
+    const fake = new FakeHardcover();
+    const store = new MemoryStore();
+    const inSeries = (id: string, part: number) => work(id, { series: [{ id: '55', title: 'The Saga', part }] });
+    await sync(fake, store).run([inSeries('1', 1), inSeries('2', 2)]);
+    expect(fake.inserted('insert_serie')).toBe(1);
+    const seriesId = fake.series[0].id;
+    const updates = fake.mutations.flatMap((q) => q.split(/m\d+: /))
+      .filter((q) => q.includes('update_book('));
+    expect(updates.some((q) => q.includes(`series: [{series_id: ${seriesId}, position: 1}]`))).toBe(true);
+    expect(updates.some((q) => q.includes(`series: [{series_id: ${seriesId}, position: 2}]`))).toBe(true);
+    expect(fileIn(store).series).toEqual({ '55': seriesId });
+  });
+
+  it('sends an Explicit rating as a content warning too', () => {
+    const payload = payloadFor(work('1', { warnings: ['Graphic Depictions Of Violence'] }), { ...DEFAULT_SYNC_OPTIONS });
+    expect(payload.bookWarnings).toEqual(['Explicit', 'Graphic Depictions Of Violence']);
+    const mature = payloadFor(work('2', { tags: { ...work('2').tags!, rating: 'Mature' } }), { ...DEFAULT_SYNC_OPTIONS });
+    expect(mature.bookWarnings).toEqual([]);
   });
 
   it('never sends a work without an index entry to Hardcover - not in a whole sync, and not when ticked', async () => {
@@ -694,13 +787,13 @@ describe('Hardcover sync', () => {
       { taggable_id: 1, spoiler: false, tag: { tag: 'fluff', tag_category: { category: 'Tag' } } },
     ];
     const store = new MemoryStore();
-    await sync(fake, store).run([work('1')]);
+    await sync(fake, store, { bookWarnings: false }).run([work('1')]);
     expect(fake.inserted('upsert_tags')).toBe(0);
     expect(fake.requests.some((r) => r.query.includes('taggings('))).toBe(false);
 
     fake.requests = [];
     const lines: string[] = [];
-    await sync(fake, store, { bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true }, lines).run([work('1')]);
+    await sync(fake, store, { bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookWarnings: false }, lines).run([work('1')]);
     const upsert = fake.mutations.find((q) => q.includes('upsert_tags('))!;
     expect(upsert).toContain('upsert_tags(id: 1, type: "Book"');
     for (const tag of ['Romance', 'Heated Rivalry', 'A/B', 'A', 'B']) expect(upsert).toContain(`tag: "${tag}"`);
@@ -712,7 +805,7 @@ describe('Hardcover sync', () => {
     expect(lines.find((l) => l.startsWith('work 1:'))).toContain('tags');
 
     fake.requests = [];
-    expect((await sync(fake, store, { bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true }).run([work('1')])).unchanged).toBe(1);
+    expect((await sync(fake, store, { bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookWarnings: false }).run([work('1')])).unchanged).toBe(1);
     expect(fake.requests).toHaveLength(0);
   });
 
@@ -743,7 +836,7 @@ describe('Hardcover sync', () => {
 
   it("lists a fic's own tags in AO3's order, each once", () => {
     expect(ficTagsOf(work('1', { fandoms: ['Heated Rivalry', 'heated rivalry'] }))).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
-    expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookWarnings: false }).bookTags).toBeNull();
   });
 
   it("gives the book the fic's own tags, the bookmark tags and custom tags, each as chosen - never a rating or rec, each once", () => {
@@ -760,7 +853,7 @@ describe('Hardcover sync', () => {
     expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookBookmarkTags: true }).bookTags).toEqual(['comfort', 'fluff']);
     expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, useBookTags: true, bookCustomTags: 'fanfic, comfort' }).bookTags).toEqual(['fanfic', 'comfort']);
     // the journal's bookmark tags box says nothing about the book
-    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true }).bookTags).toBeNull();
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true, bookWarnings: false }).bookTags).toBeNull();
   });
 
   it("fetches a synced fic's book page address when it was saved without one - and asks nothing once known", async () => {
