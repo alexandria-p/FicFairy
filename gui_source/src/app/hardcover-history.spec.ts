@@ -120,6 +120,7 @@ describe('SyncRecorder', () => {
       'rated from bookmark tags',
       'journal entries with the comment',
       'journal entries visible to your followers',
+      'archive warnings as content warnings',
       'library entries visible to you only',
       'lists: "Fanfiction", "Fanfiction recs"',
     ]);

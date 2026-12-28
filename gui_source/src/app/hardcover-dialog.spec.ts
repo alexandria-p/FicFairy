@@ -125,13 +125,10 @@ describe('the Sync with Hardcover window', () => {
     const status = w.el.querySelector<HTMLSelectElement>('select[name=status]')!;
     expect(status.value).toBe('3');
     expect([...status.options].map((o) => o.textContent!.trim())).toEqual(['Want to Read', 'Currently Reading', 'Read', 'Paused', 'Did Not Finish']);
-    expect(w.box('bookFandoms').checked).toBe(false);
+    expect(w.box('bookAo3Tags').checked).toBe(false);
+    expect(w.el.querySelector('input[name=bookFandoms]')).toBeNull();
     expect(w.el.querySelector('.fic-tags-hint')!.textContent).toContain('Tags on a book are public');
-    w.box('bookFandoms').click();
-    w.fixture.detectChanges();
-    expect(w.el.querySelector('.fic-tags-hint')!.textContent).toContain('Tags on a book are public');
-    w.box('bookFandoms').click();
-    w.fixture.detectChanges();
+    expect(w.box('bookWarnings').checked).toBe(true);
     // book tags: the fic's own, your bookmark tags, and custom ones typed comma separated
     expect(w.box('bookBookmarkTags').checked).toBe(false);
     expect(w.box('useBookTags').checked).toBe(false);
@@ -291,20 +288,21 @@ describe('the Sync with Hardcover window', () => {
     expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).bookRecName).toBe('rec');
   });
 
-  it("asks each kind of the fic's AO3 tags on both pages, fandoms on for journal entries only, and reads an older single box as all four", async () => {
+  it("shows each kind of the fic's AO3 tags nested under its own box on both pages, and reads an older single box as all four", async () => {
     localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ ficTags: true }));
     const w = await open();
     await w.goTo(2);
-    const legendsNow = () => [...w.el.querySelectorAll('fieldset.ao3-tags legend')].map((l) => l.textContent!.trim());
-    expect(legendsNow()).toEqual(["The fic's own AO3 tags"]);
-    const labels = [...w.el.querySelectorAll('fieldset.ao3-tags label')].map((l) => l.textContent!.trim());
-    expect(labels).toEqual([
+    expect(w.el.querySelector('fieldset.ao3-tags')).toBeNull();
+    expect(w.box('bookAo3Tags').checked).toBe(true);
+    const labels = () => [...w.el.querySelectorAll('.ao3-tags label')].map((l) => l.textContent!.trim());
+    expect(labels()).toEqual([
       'Add fandoms as tags',
       'Add relationships as tags',
       'Add characters as tags',
-      'Add remaining tags',
+      'Add any additional freeform tags',
       'Add rating and category (Explicit, M/M etc) as tags',
     ]);
+    expect(w.el.querySelector('.ao3-tags')!.textContent).not.toContain('Freeforms');
     expect(['bookFandoms', 'bookRelationships', 'bookCharacters', 'bookAdditional', 'bookRating'].map((n) => w.box(n).checked)).toEqual([
       true,
       true,
@@ -312,10 +310,14 @@ describe('the Sync with Hardcover window', () => {
       true,
       false,
     ]);
+    // unticked, its kinds are hidden
+    w.box('bookAo3Tags').click();
+    w.fixture.detectChanges();
+    expect(labels()).toEqual([]);
     w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
     w.fixture.detectChanges();
     expect(w.el.textContent).toContain('Step 3 of 5');
-    expect(legendsNow()).toEqual(["The fic's own AO3 tags"]);
+    expect(w.box('journalAo3Tags').checked).toBe(true);
     expect(
       ['journalFandoms', 'journalRelationships', 'journalCharacters', 'journalAdditional', 'journalRating'].map((n) => w.box(n).checked),
     ).toEqual([true, false, false, false, false]);
@@ -324,6 +326,7 @@ describe('the Sync with Hardcover window', () => {
     w.fixture.destroy();
     const saved = JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!);
     expect(saved.journalRating).toBe(true);
+    expect(saved.bookAo3Tags).toBe(false);
     expect('ficTags' in saved).toBe(false);
   });
 

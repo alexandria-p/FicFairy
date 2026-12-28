@@ -289,7 +289,7 @@ describe('Hardcover sync', () => {
     expect(payloadFor(rec, DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
     expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true }).bookTags).toEqual(['rec']);
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true }).bookTags).toEqual([]);
-    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookRecTag: true }).bookTags).toContain('rec');
+    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookRecTag: true }).bookTags).toContain('rec');
     // the tag is the reader's to name, on each
     expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, journalRecName: ' recommended ' }).tags).toContain('recommended');
     expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, journalRecName: 'recommended' }).tags).not.toContain('rec');
@@ -321,19 +321,24 @@ describe('Hardcover sync', () => {
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalRating: true }).tags).toEqual(['Heated Rivalry', 'Explicit', 'M/M']);
   });
 
+  it("gives the book the kinds of AO3 tag only under its own box", () => {
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookCharacters: true }).bookTags).toBeNull();
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalAo3Tags: false }).tags).toEqual([]);
+  });
+
   it('gives the book only the kinds of AO3 tag ticked on the Library entries page', () => {
     expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
-    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookCharacters: true }).bookTags).toEqual(['A', 'B']);
-    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookRating: true, bookAdditional: true }).bookTags).toEqual(['Explicit', 'M/M', 'Fluff']);
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookCharacters: true }).bookTags).toEqual(['A', 'B']);
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookRating: true, bookAdditional: true }).bookTags).toEqual(['Explicit', 'M/M', 'Fluff']);
     // the journal's boxes say nothing about the book, and the book's nothing about the journal
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalCharacters: true }).bookTags).toBeNull();
-    expect(payloadFor(work('1', { bookmark_notes: 'x' }), { ...DEFAULT_SYNC_OPTIONS, bookCharacters: true }).tags).toEqual(['Heated Rivalry']);
+    expect(payloadFor(work('1', { bookmark_notes: 'x' }), { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookCharacters: true }).tags).toEqual(['Heated Rivalry']);
   });
 
   it('sends the kinds ticked to Hardcover: the book its tags, the journal entry its own', async () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
-    await sync(fake, new MemoryStore(), { bookRating: true, bookRelationships: true, journalFandoms: false, journalCharacters: true }).run([work('1')]);
+    await sync(fake, new MemoryStore(), { bookAo3Tags: true, bookRating: true, bookRelationships: true, journalFandoms: false, journalCharacters: true }).run([work('1')]);
     const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
     const upsert = sent.find((q) => q.includes('upsert_tags(id: 1,'))!;
     for (const tag of ['Explicit', 'M/M', 'A/B']) expect(upsert).toContain(`tag: "${tag}"`);
@@ -350,7 +355,7 @@ describe('Hardcover sync', () => {
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
     // 'Fluff' is a bookmark tag and the fic's own AO3 tag too: the AO3 tag wins, so not a spoiler
     const fic = work('1', { bookmark_tags: ['dies at the end', 'fluff', '4 stars'] });
-    const options = { bookmarkTags: true, bookBookmarkTags: true, bookAdditional: true, journalAdditional: true, useEntryTag: true, entryTag: 'fic' };
+    const options = { bookmarkTags: true, bookBookmarkTags: true, bookAo3Tags: true, bookAdditional: true, journalAdditional: true, useEntryTag: true, entryTag: 'fic' };
     await sync(fake, new MemoryStore(), options).run([fic]);
     const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
     for (const q of [sent.find((q) => q.includes('insert_reading_journal'))!, sent.find((q) => q.includes('upsert_tags(id: 1,'))!]) {
@@ -376,7 +381,7 @@ describe('Hardcover sync', () => {
     expect(upsert).toContain('tag: "my own", category: "Tag", spoiler: true');
   });
 
-  it("puts the fic's archive warnings under Content Warnings, in Hardcover's own name for it, only when asked", async () => {
+  it("puts the fic's archive warnings under Content Warnings, in Hardcover's own name for it, unless unticked", async () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
     fake.taggings = [{ taggable_id: 1, spoiler: false, tag: { tag: 'Major Character Death', tag_category: { category: 'Content Warnings' } } }];
@@ -400,7 +405,9 @@ describe('Hardcover sync', () => {
     await sync(other, new MemoryStore(), { bookWarnings: true }).run([fic]);
     expect(other.mutations.join('\n')).toContain('category: "Content Warning", spoiler: false');
     expect(payloadFor(work('1', { warnings: ['No Archive Warnings Apply'] }), { ...DEFAULT_SYNC_OPTIONS, bookWarnings: true }).bookWarnings).toEqual([]);
-    expect(payloadFor(fic, DEFAULT_SYNC_OPTIONS).bookWarnings).toEqual([]);
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookWarnings: false }).bookWarnings).toEqual([]);
+    // on to begin with
+    expect(payloadFor(fic, DEFAULT_SYNC_OPTIONS).bookWarnings).toEqual(warnings);
   });
 
   it("puts every request Hardcover refused into the sync's log", () => {
@@ -615,7 +622,7 @@ describe('Hardcover sync', () => {
 
     fake.requests = [];
     const lines: string[] = [];
-    await sync(fake, store, { bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true }, lines).run([work('1')]);
+    await sync(fake, store, { bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true }, lines).run([work('1')]);
     const upsert = fake.mutations.find((q) => q.includes('upsert_tags('))!;
     expect(upsert).toContain('upsert_tags(id: 1, type: "Book"');
     for (const tag of ['Romance', 'Heated Rivalry', 'A/B', 'A', 'B']) expect(upsert).toContain(`tag: "${tag}"`);
@@ -627,7 +634,7 @@ describe('Hardcover sync', () => {
     expect(lines.find((l) => l.startsWith('work 1:'))).toContain('tags');
 
     fake.requests = [];
-    expect((await sync(fake, store, { bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true }).run([work('1')])).unchanged).toBe(1);
+    expect((await sync(fake, store, { bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true }).run([work('1')])).unchanged).toBe(1);
     expect(fake.requests).toHaveLength(0);
   });
 
@@ -663,8 +670,8 @@ describe('Hardcover sync', () => {
 
   it("gives the book the fic's own tags, the bookmark tags and custom tags, each as chosen - never a rating or rec, each once", () => {
     const fic = work('1', { bookmark_rec: true, bookmark_tags: ['comfort', '4 stars', 'rec', 'fluff'] });
-    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookmarkTags: true }).bookTags).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
-    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookBookmarkTags: true }).bookTags).toEqual([
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookmarkTags: true }).bookTags).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookBookmarkTags: true }).bookTags).toEqual([
       'Heated Rivalry',
       'A/B',
       'A',
@@ -724,7 +731,7 @@ describe('Hardcover sync', () => {
     fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
     fake.journaled = [2];
     const fic = (id: string) => work(id, { bookmark_notes: 'yes', bookmark_tags: ['comfort'] });
-    await sync(fake, new MemoryStore(), { keepBookTags: true, keepJournalTags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookBookmarkTags: true, bookmarkTags: true }).run([fic('1'), fic('2'), fic('3')]);
+    await sync(fake, new MemoryStore(), { keepBookTags: true, keepJournalTags: true, bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookBookmarkTags: true, bookmarkTags: true }).run([fic('1'), fic('2'), fic('3')]);
     const notes = fake.mutations.flatMap((q) => q.split(/m\d+: /)).filter((q) => q.includes('insert_reading_journal'));
     expect(notes).toHaveLength(3);
     expect(notes.find((q) => q.includes('book_id: 1,'))).toContain('tags: []');
@@ -739,7 +746,7 @@ describe('Hardcover sync', () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
     fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
-    await sync(fake, new MemoryStore(), { keepJournalTags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookmarkTags: true }).run([
+    await sync(fake, new MemoryStore(), { keepJournalTags: true, bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookmarkTags: true }).run([
       work('1', { bookmark_notes: 'yes', bookmark_tags: ['comfort'] }),
     ]);
     const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
@@ -751,7 +758,7 @@ describe('Hardcover sync', () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
     fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
-    await sync(fake, new MemoryStore(), { keepBookTags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookmarkTags: true }).run([
+    await sync(fake, new MemoryStore(), { keepBookTags: true, bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookmarkTags: true }).run([
       work('1', { bookmark_notes: 'yes', bookmark_tags: ['comfort'] }),
     ]);
     const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
@@ -766,7 +773,7 @@ describe('Hardcover sync', () => {
     fake.taggings = [{ taggable_id: 1, spoiler: false, tag: { tag: 'Heated Rivalry', tag_category: { category: 'Tag' } } }];
     const store = new MemoryStore();
     const fic = (id: string) => work(id, { bookmark_notes: 'yes', bookmark_tags: ['comfort'] });
-    const options = { bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookBookmarkTags: true, bookmarkTags: true };
+    const options = { bookAo3Tags: true, bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookBookmarkTags: true, bookmarkTags: true };
     await sync(fake, store, { ...options, keepBookTags: true, keepJournalTags: true }).run([fic('1'), fic('2')]);
     // held again: nothing to send while the setting stays
     fake.userBooks.push({ id: 51, book_id: 2, status_id: 3, rating: null, privacy_setting_id: 3 });

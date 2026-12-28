@@ -134,30 +134,34 @@
                 these later takes none away.
               </p>
               <div class="nested">
-                <fieldset class="ao3-tags">
-                  <legend>The fic's own AO3 tags</legend>
-                  <label class="with-box">
-                    <input type="checkbox" name="bookFandoms" [checked]="options().bookFandoms" (change)="set('bookFandoms', $any($event.target).checked)" />
-                    Add fandoms as tags
-                  </label>
-                  <label class="with-box">
-                    <input type="checkbox" name="bookRelationships" [checked]="options().bookRelationships" (change)="set('bookRelationships', $any($event.target).checked)" />
-                    Add relationships as tags
-                  </label>
-                  <label class="with-box">
-                    <input type="checkbox" name="bookCharacters" [checked]="options().bookCharacters" (change)="set('bookCharacters', $any($event.target).checked)" />
-                    Add characters as tags
-                  </label>
-                  <label class="with-box">
-                    <input type="checkbox" name="bookAdditional" [checked]="options().bookAdditional" (change)="set('bookAdditional', $any($event.target).checked)" />
-                    Add remaining tags
-                  </label>
-                  <p class="hint nested">Freeforms - the additional tags.</p>
-                  <label class="with-box">
-                    <input type="checkbox" name="bookRating" [checked]="options().bookRating" (change)="set('bookRating', $any($event.target).checked)" />
-                    Add rating and category (Explicit, M/M etc) as tags
-                  </label>
-                </fieldset>
+                <label class="with-box">
+                  <input type="checkbox" name="bookAo3Tags" [checked]="options().bookAo3Tags" (change)="set('bookAo3Tags', $any($event.target).checked)" />
+                  Add the fic's own AO3 tags
+                </label>
+                @if (options().bookAo3Tags) {
+                  <div class="nested ao3-tags">
+                    <label class="with-box">
+                      <input type="checkbox" name="bookFandoms" [checked]="options().bookFandoms" (change)="set('bookFandoms', $any($event.target).checked)" />
+                      Add fandoms as tags
+                    </label>
+                    <label class="with-box">
+                      <input type="checkbox" name="bookRelationships" [checked]="options().bookRelationships" (change)="set('bookRelationships', $any($event.target).checked)" />
+                      Add relationships as tags
+                    </label>
+                    <label class="with-box">
+                      <input type="checkbox" name="bookCharacters" [checked]="options().bookCharacters" (change)="set('bookCharacters', $any($event.target).checked)" />
+                      Add characters as tags
+                    </label>
+                    <label class="with-box">
+                      <input type="checkbox" name="bookAdditional" [checked]="options().bookAdditional" (change)="set('bookAdditional', $any($event.target).checked)" />
+                      Add any additional freeform tags
+                    </label>
+                    <label class="with-box">
+                      <input type="checkbox" name="bookRating" [checked]="options().bookRating" (change)="set('bookRating', $any($event.target).checked)" />
+                      Add rating and category (Explicit, M/M etc) as tags
+                    </label>
+                  </div>
+                }
                 <label class="with-box">
                   <input type="checkbox" name="bookBookmarkTags" [checked]="options().bookBookmarkTags" (change)="set('bookBookmarkTags', $any($event.target).checked)" />
                   Add your bookmark tags (if any)
@@ -223,30 +227,34 @@
                     <input type="checkbox" name="journalComment" [checked]="options().journalComment" (change)="set('journalComment', $any($event.target).checked)" />
                     Add the bookmark comment to the journal entry
                   </label>
-                  <fieldset class="ao3-tags">
-                    <legend>The fic's own AO3 tags</legend>
-                    <label class="with-box">
-                      <input type="checkbox" name="journalFandoms" [checked]="options().journalFandoms" (change)="set('journalFandoms', $any($event.target).checked)" />
-                      Add fandoms as tags
-                    </label>
-                    <label class="with-box">
-                      <input type="checkbox" name="journalRelationships" [checked]="options().journalRelationships" (change)="set('journalRelationships', $any($event.target).checked)" />
-                      Add relationships as tags
-                    </label>
-                    <label class="with-box">
-                      <input type="checkbox" name="journalCharacters" [checked]="options().journalCharacters" (change)="set('journalCharacters', $any($event.target).checked)" />
-                      Add characters as tags
-                    </label>
-                    <label class="with-box">
-                      <input type="checkbox" name="journalAdditional" [checked]="options().journalAdditional" (change)="set('journalAdditional', $any($event.target).checked)" />
-                      Add remaining tags
-                    </label>
-                    <p class="hint nested">Freeforms - the additional tags.</p>
-                    <label class="with-box">
-                      <input type="checkbox" name="journalRating" [checked]="options().journalRating" (change)="set('journalRating', $any($event.target).checked)" />
-                      Add rating and category (Explicit, M/M etc) as tags
-                    </label>
-                  </fieldset>
+                  <label class="with-box">
+                    <input type="checkbox" name="journalAo3Tags" [checked]="options().journalAo3Tags" (change)="set('journalAo3Tags', $any($event.target).checked)" />
+                    Add the fic's own AO3 tags
+                  </label>
+                  @if (options().journalAo3Tags) {
+                    <div class="nested ao3-tags">
+                      <label class="with-box">
+                        <input type="checkbox" name="journalFandoms" [checked]="options().journalFandoms" (change)="set('journalFandoms', $any($event.target).checked)" />
+                        Add fandoms as tags
+                      </label>
+                      <label class="with-box">
+                        <input type="checkbox" name="journalRelationships" [checked]="options().journalRelationships" (change)="set('journalRelationships', $any($event.target).checked)" />
+                        Add relationships as tags
+                      </label>
+                      <label class="with-box">
+                        <input type="checkbox" name="journalCharacters" [checked]="options().journalCharacters" (change)="set('journalCharacters', $any($event.target).checked)" />
+                        Add characters as tags
+                      </label>
+                      <label class="with-box">
+                        <input type="checkbox" name="journalAdditional" [checked]="options().journalAdditional" (change)="set('journalAdditional', $any($event.target).checked)" />
+                        Add any additional freeform tags
+                      </label>
+                      <label class="with-box">
+                        <input type="checkbox" name="journalRating" [checked]="options().journalRating" (change)="set('journalRating', $any($event.target).checked)" />
+                        Add rating and category (Explicit, M/M etc) as tags
+                      </label>
+                    </div>
+                  }
                   <label class="with-box">
                     <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
                     Add your bookmark tags (if any)

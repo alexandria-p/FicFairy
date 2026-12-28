@@ -51,6 +51,9 @@ function savedOptions(): SyncOptions {
       Object.assign(saved, { bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true });
     if (older.journalFicTags && older.journalRelationships === undefined)
       Object.assign(saved, { journalFandoms: true, journalRelationships: true, journalCharacters: true, journalAdditional: true });
+    // saved before the kinds sat under one box of their own: a kind ticked means the box is too
+    if (saved.bookAo3Tags === undefined && (['bookFandoms', 'bookRelationships', 'bookCharacters', 'bookAdditional', 'bookRating'] as const).some((k) => saved[k]))
+      saved.bookAo3Tags = true;
     delete older.ficTags;
     delete older.journalFicTags;
     const skipFandoms = Array.isArray(saved.skipFandoms) ? saved.skipFandoms.filter((f) => typeof f === 'string') : [];
@@ -126,7 +129,7 @@ export class HardcoverDialog {
     const custom = (on: boolean, text: string) => (on ? typedTags(text) : []);
     // the AO3 tag kinds chosen, in words
     const kindWords = (k: FicTagKinds) =>
-      [k.rating ? 'rating and category' : '', k.fandoms ? 'fandoms' : '', k.relationships ? 'relationships' : '', k.characters ? 'characters' : '', k.additional ? 'remaining tags' : '']
+      [k.rating ? 'rating and category' : '', k.fandoms ? 'fandoms' : '', k.relationships ? 'relationships' : '', k.characters ? 'characters' : '', k.additional ? 'additional freeform tags' : '']
         .filter(Boolean);
     const theFics = (words: string[]) => (words.length ? `its AO3 ${words.join(', ')}` : '');
     if (o.journal) {

@@ -91,12 +91,14 @@ const PRIVACY_WORDS: Record<number, string> = { 1: 'everyone', 2: 'your follower
 
 /** which kinds of a fic's AO3 tags went on its journal entry or book, beyond fandoms on a journal entry */
 function kindWords(options: Record<string, unknown>, on: 'journal' | 'book', before: string): string {
+  // the kinds count only under their own box, when the sync had one
+  if (options[`${on}Ao3Tags`] === false) return before;
   const kinds = [
     options[`${on}Rating`] ? 'rating and category' : '',
     on === 'book' && options['bookFandoms'] ? 'fandoms' : '',
     options[`${on}Relationships`] ? 'relationships' : '',
     options[`${on}Characters`] ? 'characters' : '',
-    options[`${on}Additional`] ? 'remaining tags' : '',
+    options[`${on}Additional`] ? 'additional freeform tags' : '',
   ].filter(Boolean);
   return kinds.length ? `AO3 ${kinds.join(', ')}` : before;
 }

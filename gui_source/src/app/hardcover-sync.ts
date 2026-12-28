@@ -105,6 +105,8 @@ export interface SyncOptions {
   /** the bookmark comment as the journal entry's text - on to begin with */
   journalComment: boolean;
   /** which of the fic's own AO3 tags go on its journal entry - fandoms on to begin with, as they always went */
+  /** whether any of the fic's own AO3 tags go on its journal entry - its kinds below only count while on */
+  journalAo3Tags: boolean;
   journalFandoms: boolean;
   journalRelationships: boolean;
   journalCharacters: boolean;
@@ -125,13 +127,15 @@ export interface SyncOptions {
    * which of the fic's own AO3 tags go on its Hardcover book as the account's tags (Genres, Moods &
    * Tags > Tags) - all off to begin with, as book tags are public
    */
+  /** whether any of the fic's own AO3 tags go on its book - its kinds below only count while on */
+  bookAo3Tags: boolean;
   bookFandoms: boolean;
   bookRelationships: boolean;
   bookCharacters: boolean;
   bookAdditional: boolean;
   /** its rating and category, like Explicit and M/M */
   bookRating: boolean;
-  /** the fic's AO3 archive warnings as the book's Content Warnings - off to begin with */
+  /** the fic's AO3 archive warnings as the book's Content Warnings - on to begin with */
   bookWarnings: boolean;
   /** the reader's bookmark tags on the book too, rating tags and rec aside - off to begin with */
   bookBookmarkTags: boolean;
@@ -164,6 +168,7 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   skipFandoms: [],
   journal: true,
   journalComment: true,
+  journalAo3Tags: true,
   journalFandoms: true,
   journalRelationships: false,
   journalCharacters: false,
@@ -174,12 +179,13 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   rate: true,
   status: STATUS_READ,
   bookmarkTags: false,
+  bookAo3Tags: false,
   bookFandoms: false,
   bookRelationships: false,
   bookCharacters: false,
   bookAdditional: false,
   bookRating: false,
-  bookWarnings: false,
+  bookWarnings: true,
   bookBookmarkTags: false,
   useBookTags: false,
   bookCustomTags: '',
@@ -468,11 +474,15 @@ export function ficTagsOf(work: Bookmark, kinds: FicTagKinds = { ...EVERY_FIC_TA
 }
 
 /** the kinds of AO3 tag chosen for the book, or for the journal entry */
+const NO_KINDS: FicTagKinds = { fandoms: false, relationships: false, characters: false, additional: false, rating: false };
+
 export function bookKinds(o: SyncOptions): FicTagKinds {
+  if (!o.bookAo3Tags) return NO_KINDS;
   return { fandoms: o.bookFandoms, relationships: o.bookRelationships, characters: o.bookCharacters, additional: o.bookAdditional, rating: o.bookRating };
 }
 
 export function journalKinds(o: SyncOptions): FicTagKinds {
+  if (o.journalAo3Tags === false) return NO_KINDS;
   return {
     fandoms: o.journalFandoms !== false,
     relationships: o.journalRelationships,
@@ -549,7 +559,7 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
     tags: sameOnce(tags),
     lists: [...new Set(lists)],
     // the book's tags, as chosen on the Library entries page; null when none of them is asked for
-    bookTags: anyKind(book) || options.bookWarnings || options.bookBookmarkTags || options.useBookTags || options.bookRecTag ? sameOnce(onBook) : null,
+    bookTags: anyKind(book) || warnings.length > 0 || options.bookBookmarkTags || options.useBookTags || options.bookRecTag ? sameOnce(onBook) : null,
   };
 }
 
