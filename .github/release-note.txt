@@ -1,2 +1,2 @@
 no-post
-Sync with Hardcover: choose the status every synced fic gets, add a fic's own AO3 tags to its book on Hardcover, choose which fandoms get a list, and see which lists a sync will make or add to before it starts.
+Sync with Hardcover: choose the status every synced fic gets, add a fic's own AO3 tags to its book on Hardcover, and choose which fandoms get a list. The bookmark comment now goes only in the reading journal, since Hardcover never shows private notes.

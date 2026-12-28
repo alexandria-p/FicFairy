@@ -112,11 +112,6 @@
                 fic's star rating in your library.
               </p>
               <label class="with-box">
-                <input type="checkbox" name="notesComment" [checked]="options().notesComment" (change)="set('notesComment', $any($event.target).checked)" />
-                Add the bookmark comment to the library entry's private notes
-              </label>
-              <p class="hint nested">Only you can see private notes. Notes you already wrote there are replaced.</p>
-              <label class="with-box">
                 <input type="checkbox" name="ficTags" [checked]="options().ficTags" (change)="set('ficTags', $any($event.target).checked)" />
                 Add the fic's own tags to the book's Tags on Hardcover
               </label>

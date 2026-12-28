@@ -124,7 +124,6 @@ export class HardcoverDialog {
       lines.push('No journal entries.');
     }
     if (o.ficTags) lines.push("Each fic's own AO3 tags are added to its book's Tags on Hardcover, which everyone can see.");
-    lines.push(o.notesComment ? "Your bookmark comment goes in each fic's private notes." : 'Private notes are left as they are.');
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
       o.useRecList && o.recList.trim() ? `any recs added to "${o.recList.trim()}" list on Hardcover` : '',

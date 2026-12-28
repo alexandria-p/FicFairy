@@ -1,10 +1,10 @@
-**Sync with Hardcover** puts the fics in your FicFairy index on your [Hardcover](https://hardcover.app) profile: each one marked as read (or another status you choose), rated from your bookmark tags if you like, with your bookmark comment in a reading journal entry (or its private notes, if you ask), and added to a list.
+**Sync with Hardcover** puts the fics in your FicFairy index on your [Hardcover](https://hardcover.app) profile: each one marked as read (or another status you choose), rated from your bookmark tags if you like, with your bookmark comment in a reading journal entry, and added to a list.
 
 It is under **Advanced options** on the Works tab. It needs a Hardcover **supporter** or **librarian** account, because only those can add a book to Hardcover by its title - and most fics have to be added.
 
 ## The window
 
-The window asks five pages: **which fics** (and whether to add missing ones to Hardcover's database), **library entries** (rating, private notes, privacy), **journal entries**, **lists**, and a **review** of your choices before **Start sync**. The review lists every list the sync will add fics to, with how many, and marks each as a **new list** or one **already on Hardcover** (it asks Hardcover which lists you have). The review page also has *Advanced - tell me more about how this sync works*, folded away: the order fics are synced in, the 50-a-day limit, and what syncing again changes.
+The window asks five pages: **which fics** (and whether to add missing ones to Hardcover's database), **library entries** (status, rating, tags, privacy), **journal entries**, **lists**, and a **review** of your choices before **Start sync**. The review lists every list the sync will add fics to, with how many, and marks each as a **new list** or one **already on Hardcover** (it asks Hardcover which lists you have). The review page also has *Advanced - tell me more about how this sync works*, folded away: the order fics are synced in, the 50-a-day limit, and what syncing again changes.
 
 ## Signing in
 
@@ -15,7 +15,6 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
 - **Finds the fic on Hardcover** by its title and author. If it is not there, it **adds it to Hardcover's database**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with its summary as the description, then its fandoms in brackets - for example *(Heated Rivalry, Hockey RPF fanfiction)*.
 - **Adds it to your profile** as *Read*, at the privacy you choose (only you, to begin with).
 - **Rates it**, if you tick *Rate from bookmark tags*: a bookmark tag like `4`, `4.5`, `4 stars` or `⭐⭐⭐⭐`. Two tags that disagree give no rating, and the sync says so.
-- **Puts your bookmark comment in its private notes**, only if you tick *Add the bookmark comment to the library entry's private notes* (off to begin with). This replaces any notes already there.
 - **Writes a reading journal entry**, if you tick *Yes, create a journal entry for each fic* (on to begin with). It is tagged with each fandom, and `rec` for a rec. The choices under it:
   - *Add the bookmark comment to the journal entry* (on) - your comment as its text. The summary is never put in: it already went up with the fic's book.
   - *Copy each fic's bookmark tags onto its journal entry* - your own AO3 bookmark tags, each fic its own (rating tags left out).
@@ -26,7 +25,7 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
 - **Sets its status** in your library: *Read* to begin with, or *Want to Read*, *Currently Reading*, *Paused* or *Did Not Finish* - one status for every fic in the sync, chosen on the Library entries page. A fic already in your library is moved to it. If you then change a fic's status on Hardcover, syncing again leaves it, unless you choose a different status.
 - **Tags the book with the fic's own tags**, if you tick *Add the fic's own tags to the book's Tags on Hardcover* (off to begin with): its fandoms, relationships, characters and additional tags, added under *Genres, Moods & Tags* > *Tags* as your tags. Tags on a book are public - anyone sees them on its page. Tags you already gave the book are kept, and unticking it later takes none away.
 - **Adds it to your lists**: *Fanfiction* for every fic, *Fanfiction recs* for your recs, and a list per fandom if you ask. A list you already have with that name is used as it is. With *Make a list for each fandom* ticked, the Lists page lists every fandom among the fics being synced, with how many fics each has: untick one to give it no list (it is still tagged on the journal entry). This browser remembers what you unticked, so those fandoms start unticked next time; a fandom new to the sync starts ticked.
-- **Lists hold no comment.** A list only says which fics are on it. Your bookmark comment is in the fic's reading journal entry, and in its private notes if you tick *Put my bookmark comment in private notes* - both are on the fic's page in your Hardcover library, under your own entry for it.
+- **Lists hold no comment.** A list only says which fics are on it. Your bookmark comment is in the fic's reading journal entry, on the fic's page in your Hardcover library, under your own entry for it. FicFairy never writes the library entry's private notes, which Hardcover does not show anywhere.
 
 ## Which fics
 

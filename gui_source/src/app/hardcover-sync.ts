@@ -90,8 +90,6 @@ export interface SyncOptions {
    * comment to write, or bookmark tags to copy that are not a rating or rec, gets one
    */
   emptyJournal: boolean;
-  /** the bookmark comment in the library entry's private notes too - off to begin with */
-  notesComment: boolean;
   /** one tag on every journal note this sync writes, and its text - off to begin with */
   useEntryTag: boolean;
   entryTag: string;
@@ -124,7 +122,6 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   journal: true,
   journalComment: true,
   emptyJournal: false,
-  notesComment: false,
   useEntryTag: false,
   entryTag: 'fic',
   rate: true,
@@ -353,8 +350,6 @@ interface BookTag {
 export interface Payload {
   rating: number | null;
   ratingConflict: boolean;
-  /** the comment for the entry's private notes; null leaves them as they are */
-  notes: string | null;
   /** the journal entry's text; null for no journal entry */
   entry: string | null;
   tags: string[];
@@ -402,7 +397,6 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   return {
     rating: typeof rated === 'number' ? rated : null,
     ratingConflict: rated === 'conflict',
-    notes: options.notesComment ? comment : null,
     entry: journal ? text : null,
     tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
     lists: [...new Set(lists)],
@@ -424,7 +418,9 @@ export function fingerprint(value: unknown): string {
 function fieldPrints(payload: Payload, options: SyncOptions): Record<string, string> {
   return {
     rating: fingerprint(payload.rating),
-    notes: fingerprint(payload.notes),
+    // private notes were taken out (Hardcover shows them nowhere); kept as they always printed when
+    // unasked, so a fic synced before is not sent again for it
+    notes: fingerprint(null),
     privacy: fingerprint(options.entryPrivacy),
     journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags, options.journalPrivacy]),
     lists: fingerprint([payload.lists, options.listPrivacy]),
@@ -586,7 +582,6 @@ interface UserBook {
   book_id: number;
   status_id: number | null;
   rating: number | null;
-  private_notes: string | null;
   privacy_setting_id: number | null;
 }
 
@@ -992,7 +987,7 @@ export class HardcoverSync {
 
   private async userBooks(bookIds: number[]): Promise<Map<number, UserBook>> {
     const data = await this.api.query<{ user_books: UserBook[] }>(
-      'query ($me: Int!, $ids: [Int!]) { user_books(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}) { id book_id status_id rating private_notes privacy_setting_id } }',
+      'query ($me: Int!, $ids: [Int!]) { user_books(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}) { id book_id status_id rating privacy_setting_id } }',
       { me: this.account.id, ids: bookIds },
     );
     return new Map((data.user_books ?? []).map((row) => [row.book_id, row]));
@@ -1087,7 +1082,6 @@ export class HardcoverSync {
           book_id: book.id,
           status_id: this.status,
           rating: payload.rating ?? undefined,
-          private_notes: payload.notes || undefined,
           privacy_setting_id: this.options.entryPrivacy,
           // a bulk import: not posted to followers' feeds
           imported: true,
@@ -1102,7 +1096,6 @@ export class HardcoverSync {
       );
       changed.push(statusWord(this.status));
       if (payload.rating !== null) changed.push('rating');
-      if (payload.notes) changed.push('notes');
     } else {
       record.user_book_id = entry.id;
       const object: Record<string, unknown> = {};
@@ -1117,11 +1110,6 @@ export class HardcoverSync {
       if (changedSince('rating') && payload.rating !== null && Number(entry.rating) !== payload.rating) {
         object['rating'] = payload.rating;
         changed.push('rating');
-      }
-      // null: the comment is not asked for there, and the private notes are the reader's to keep
-      if (payload.notes !== null && changedSince('notes') && (entry.private_notes ?? '') !== payload.notes) {
-        object['private_notes'] = payload.notes;
-        changed.push('notes');
       }
       if (changedSince('privacy') && entry.privacy_setting_id !== this.options.entryPrivacy) {
         object['privacy_setting_id'] = this.options.entryPrivacy;

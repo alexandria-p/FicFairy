@@ -109,7 +109,7 @@ describe('the Sync with Hardcover window', () => {
     expect(legends()).toEqual(['Library entries']);
     expect(w.el.textContent).toContain('Each fic goes into your Hardcover library as Read.');
     expect(w.box('rate').checked).toBe(true);
-    expect(w.box('notesComment').checked).toBe(false);
+    expect(w.el.querySelector('input[name=notesComment]')).toBeNull();
     const status = w.el.querySelector<HTMLSelectElement>('select[name=status]')!;
     expect(status.value).toBe('3');
     expect([...status.options].map((o) => o.textContent!.trim())).toEqual(['Want to Read', 'Currently Reading', 'Read', 'Paused', 'Did Not Finish']);
@@ -149,7 +149,7 @@ describe('the Sync with Hardcover window', () => {
     expect(review).toContain('Sync all');
     expect(review).toContain('Each is marked Read in your library');
     expect(review).toContain('A journal entry for each fic with your bookmark comment to add, tagged with its fandoms and rec, visible to your followers.');
-    expect(review).toContain('Private notes are left as they are.');
+    expect(review).not.toContain('rivate notes');
     expect(review).toContain(
       'Lists: every fic added to "Fanfiction" list on Hardcover, any recs added to "Fanfiction recs" list on Hardcover. ' +
         'If a new list needs to be made, it will only be visible to you.',
