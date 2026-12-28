@@ -192,22 +192,29 @@ describe('Hardcover sync', () => {
     expect(descriptionFor(work('2', { fandoms: [], summary: '' }))).toBe('(Fanfiction)');
   });
 
-  it('sends the comment as private notes, and fic, the fandoms and rec as private tags', () => {
+  it('sends the comment as private notes, and the fandoms and rec as private tags', () => {
     const payload = payloadFor(
       work('1', { bookmark_rec: true, bookmark_notes: '<p>Loved it &amp; more</p>', bookmark_tags: ['4 stars', 'comfort'] }),
       { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true },
     );
     expect(payload.notes).toBe('Loved it & more');
     expect(payload.rating).toBe(4);
-    expect(payload.tags).toEqual(['fic', 'Heated Rivalry', 'rec', 'comfort']);
+    expect(payload.tags).toEqual(['Heated Rivalry', 'rec', 'comfort']);
     expect(payload.lists).toEqual(['Fanfiction', 'Fanfiction recs']);
     expect(payload.entry).toContain('A summary.');
     expect(payload.entry).toContain('Relationships: A/B');
   });
 
+  it('puts a tag of the reader\'s own on every journal note only when asked', () => {
+    expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).tags).not.toContain('fic');
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true }).tags).toEqual(['fic', 'Heated Rivalry']);
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: ' from FicFairy ' }).tags[0]).toBe('from FicFairy');
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: ' ' }).tags).toEqual(['Heated Rivalry']);
+  });
+
   it('leaves the bookmark tags out unless asked, and each fandom gets a list when asked', () => {
     const payload = payloadFor(work('1', { bookmark_tags: ['comfort'] }), { ...DEFAULT_SYNC_OPTIONS, fandomLists: true });
-    expect(payload.tags).toEqual(['fic', 'Heated Rivalry']);
+    expect(payload.tags).toEqual(['Heated Rivalry']);
     expect(payload.lists).toEqual(['Fanfiction', 'Heated Rivalry']);
   });
 
@@ -347,7 +354,8 @@ describe('Hardcover sync', () => {
     expect(all).toContain('insert_user_book(object: {book_id: 1, status_id: 3, rating: 5, private_notes: "yes", privacy_setting_id: 2, imported: true})');
     expect(all).toContain('insert_reading_journal(');
     expect(all).toContain('privacy_setting_id: 3');
-    expect(all).toContain('{tag: "fic", category: "Tag", spoiler: false}');
+    expect(all).toContain('{tag: "Heated Rivalry", category: "Tag", spoiler: false}');
+    expect(all).not.toContain('{tag: "fic"');
     expect(fake.inserted('insert_list_book')).toBe(1);
     expect(result.made).toBe(1);
     const file = fileIn(store);

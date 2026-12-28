@@ -280,3 +280,33 @@ fieldset label.held-choice {
   opacity: 0.6;
   cursor: default;
 }
+
+/* how the sync works, folded away under the options */
+.how-it-works {
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.how-it-works summary {
+  cursor: pointer;
+  color: var(--text-dim);
+}
+
+.how-it-works h3 {
+  margin: 14px 0 4px;
+  font-size: 0.95rem;
+  color: var(--text-strong);
+}
+
+.how-it-works p,
+.how-it-works li {
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.how-it-works ol,
+.how-it-works ul {
+  margin: 4px 0;
+  padding-left: 22px;
+}

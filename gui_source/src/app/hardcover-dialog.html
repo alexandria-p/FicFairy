@@ -98,7 +98,14 @@
                 <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
                 Sync bookmark tags with the Hardcover entry
               </label>
-              <p class="hint nested">As private tags on its journal note, beside <code>fic</code>, each fandom and <code>rec</code>. Rating tags are left out.</p>
+              <p class="hint nested">As private tags on its journal note, beside each fandom and <code>rec</code>. Rating tags are left out.</p>
+              <label class="with-box">
+                <input type="checkbox" name="useEntryTag" [checked]="options().useEntryTag" (change)="set('useEntryTag', $any($event.target).checked)" />
+                Tag every journal entry this sync writes
+              </label>
+              @if (options().useEntryTag) {
+                <input class="text nested" type="text" name="entryTag" aria-label="Tag for every journal entry" [value]="options().entryTag" (change)="set('entryTag', $any($event.target).value.trim() || 'fic')" />
+              }
               <label class="row">
                 Who can see your entry
                 <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">
@@ -137,6 +144,48 @@
               }
             </fieldset>
           </form>
+
+          <details class="how-it-works">
+            <summary>Advanced - tell me more about how this sync works</summary>
+            <h3>The order fics are synced in</h3>
+            <ol>
+              <li>Every fic is looked for on Hardcover first, by its title and author.</li>
+              <li>Fics that are not there are added to Hardcover's database, in the order picked under <em>Which to create first</em>:
+                {{ orderWords() }}.</li>
+              <li>Then each fic is added to your profile (or brought up to date), in that same order: marked as read, rated, your
+                bookmark comment as private notes, its journal entry, and its lists.</li>
+            </ol>
+            <p>A sync that is stopped part-way keeps everything done so far, and the next sync carries on from there.</p>
+
+            <h3>The 50 new books a day</h3>
+            <p>
+              Hardcover lets an account add {{ dailyLimit }} new books to its database a day. Before adding any, the sync counts
+              the books your account has added in the last 24 hours (on Hardcover, and in FicFairy's own record) and never asks
+              for more than are left. Fics already in Hardcover's database don't count - they are synced however many there are.
+              Fics past the limit are listed as waiting, and the Works tab says so until they are added. Sync again the next day
+              to carry on.
+            </p>
+
+            <h3>Syncing again</h3>
+            <ul>
+              <li>FicFairy remembers what it sent for each fic. A fic whose bookmark hasn't changed since is passed over without
+                asking Hardcover anything.</li>
+              <li>When a bookmark has changed - a new comment, a rating tag, a rec added or taken off - only what changed is
+                sent. Your existing profile entry is updated, and the journal entry FicFairy wrote is updated in place rather
+                than a new one added.</li>
+              <li>Anything you change on Hardcover yourself is kept, unless that part of the bookmark changes in FicFairy
+                afterwards.</li>
+              <li>A fic is never marked read a second time, and is only ever taken off your recs list - and only if this sync put
+                it there and it is no longer a rec. It is never taken off any other list.</li>
+              <li>Lists you already have are used as they are; their privacy is never changed.</li>
+            </ul>
+
+            <h3>Where it is kept</h3>
+            <p>
+              What has been synced is recorded in <code>hardcover/&lt;your Hardcover account number&gt;.json</code> in your
+              library - nothing is written into your index. The options above are remembered in this browser.
+            </p>
+          </details>
         }
 
         @if (stage() !== 'options') {

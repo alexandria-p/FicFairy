@@ -75,6 +75,17 @@ export class HardcoverDialog {
   private stopping = false;
 
   protected readonly ticked = computed(() => this.workIds()?.length ?? 0);
+  /** the order fics are worked through, in words, for the how-it-works section */
+  protected readonly orderWords = computed(() => {
+    switch (this.options().createOrder) {
+      case 'newest':
+        return 'newest bookmarks first';
+      case 'oldest':
+        return 'oldest bookmarks first';
+      default:
+        return 'recs first, then fics with a rating tag, then the newest bookmarks';
+    }
+  });
   protected readonly title = computed(() => {
     const n = this.ticked();
     if (!this.workIds()) return 'Sync with Hardcover';

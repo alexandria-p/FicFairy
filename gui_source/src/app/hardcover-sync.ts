@@ -63,6 +63,9 @@ export interface SyncOptions {
   useRecList: boolean;
   recList: string;
   fandomLists: boolean;
+  /** one tag on every journal note this sync writes, and its text - off to begin with */
+  useEntryTag: boolean;
+  entryTag: string;
   rate: boolean;
   bookmarkTags: boolean;
   create: boolean;
@@ -79,6 +82,8 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   useRecList: true,
   recList: 'Fanfiction recs',
   fandomLists: false,
+  useEntryTag: false,
+  entryTag: 'fic',
   rate: true,
   bookmarkTags: false,
   create: true,
@@ -299,7 +304,8 @@ export interface Payload {
 
 export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   const rated = options.rate ? ratingFromTags(work.bookmark_tags ?? []) : null;
-  const tags = ['fic', ...(work.fandoms ?? [])];
+  const own = options.useEntryTag ? options.entryTag.trim() : '';
+  const tags = [...(own ? [own] : []), ...(work.fandoms ?? [])];
   if (work.bookmark_rec) tags.push('rec');
   if (options.bookmarkTags) tags.push(...(work.bookmark_tags ?? []).filter((t) => !isRatingTag(t)));
   const lists: string[] = [];
@@ -375,7 +381,7 @@ export function worksToSync(works: Iterable<Bookmark>, options: SyncOptions): Bo
   );
 }
 
-/** which fics get one of the day's new fic pages first */
+/** the order fics are worked through: which get one of the day's new books first, and whose profile entries go in first */
 export function creationOrder(works: Bookmark[], options: SyncOptions): Bookmark[] {
   const bookmarked = (w: Bookmark) => w.date_bookmarked || '';
   const byDate = (a: Bookmark, b: Bookmark) => bookmarked(b).localeCompare(bookmarked(a));
@@ -548,7 +554,8 @@ export class HardcoverSync {
       const missing = todo.filter((w) => !books.has(w.id!));
       if (missing.length) await this.makeBooks(missing, books);
 
-      const ready = todo.filter((w) => books.has(w.id!));
+      // profile entries go in the same order fics are added in, so a sync stopped part-way has done the ones that matter most
+      const ready = creationOrder(todo, this.options).filter((w) => books.has(w.id!));
       await this.syncEntries(ready, books, payloads);
       this.result.finished = true;
       return this.result;

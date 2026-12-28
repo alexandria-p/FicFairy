@@ -63,6 +63,17 @@ describe('the Sync with Hardcover window', () => {
     }
   });
 
+  it('explains how the sync works in a section folded away, naming the order picked', async () => {
+    localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ createOrder: 'oldest' }));
+    const w = await open();
+    const how = w.el.querySelector<HTMLDetailsElement>('details.how-it-works')!;
+    expect(how.open).toBe(false);
+    expect(how.querySelector('summary')!.textContent).toContain('Advanced - tell me more about how this sync works');
+    expect(how.textContent).toContain('oldest bookmarks first');
+    expect(how.textContent).toContain('50 new books');
+    expect(how.textContent).toContain('updated in place');
+  });
+
   it('offers no Sync selected fics for the whole index', async () => {
     const w = await open();
     expect(w.radio('selected')).toBeNull();
