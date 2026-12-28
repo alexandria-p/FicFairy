@@ -23,9 +23,9 @@ export class HardcoverState {
     const last = this.last();
     if (!last?.waiting.length) return '';
     return last.limitReached
-      ? `Hardcover daily limit reached on the last sync: ${last.booksMade} Hardcover fic pages made, ` +
-          `${last.waiting.length} could not be made. Sync again tomorrow to make the rest.`
-      : `${last.waiting.length} fics are waiting for a Hardcover fic page.`;
+      ? `Hardcover daily limit reached on the last sync: ${last.booksMade} ${last.booksMade === 1 ? 'fic was' : 'fics were'} ` +
+          `newly added to Hardcover's database by FicFairy, ${last.waiting.length} could not be. Sync again tomorrow to add the rest.`
+      : `${last.waiting.length} fics are not on Hardcover yet.`;
   });
   private generation = 0;
 

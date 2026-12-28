@@ -113,7 +113,7 @@
               <legend>Fics not on Hardcover</legend>
               <label class="with-box">
                 <input type="checkbox" name="create" [checked]="options().create" (change)="set('create', $any($event.target).checked)" />
-                Create missing fic pages
+                Add missing fics to Hardcover's database
               </label>
               <p class="hint nested">
                 Hardcover allows {{ dailyLimit }} new books a day per account. The sync never asks for more: past that,
@@ -150,8 +150,8 @@
               @if (r.waiting.length) {
                 <li class="waiting">
                   @if (r.limitReached) {
-                    Daily limit reached: {{ r.booksMade }} Hardcover fic pages made, {{ r.waiting.length }} could not be made
-                    (Hardcover allows {{ dailyLimit }} new books a day). Sync again tomorrow to make the rest.
+                    Daily limit reached: {{ r.waiting.length }} more could not be added to Hardcover's database (Hardcover
+                    allows {{ dailyLimit }} new books a day). Sync again tomorrow to add the rest.
                   } @else {
                     {{ r.waiting.length }} fics are not on Hardcover.
                   }

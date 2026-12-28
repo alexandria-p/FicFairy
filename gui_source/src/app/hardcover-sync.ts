@@ -27,6 +27,10 @@ export const DAILY_NEW_BOOKS = 50;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** Hardcover's book category for fan fiction (its librarian standards' *Fan Fiction*) */
 export const FAN_FICTION = 5;
+/** Hardcover's names for its ids, for the log */
+const LITERARY_TYPES: Record<number, string> = { 1: 'Fiction', 2: 'Nonfiction' };
+const READING_FORMATS: Record<number, string> = { 1: 'Physical', 2: 'Audio', 3: 'Physical and audio', 4: 'Ebook' };
+
 /** how a fic page is filed when Hardcover's own fan fiction says nothing: fiction, an ebook */
 export const DEFAULT_FILING: Filing = { literary_type_id: 1, reading_format_id: 4, edition_format: '' };
 /** how many of Hardcover's fan fiction books are looked at to see how fan fiction is filed */
@@ -612,7 +616,7 @@ export class HardcoverSync {
       for (const work of missing) {
         this.result.waiting.push({ id: work.id!, title: work.title, error: 'not on Hardcover' });
       }
-      say(`${missing.length} fics are not on Hardcover, and making fic pages was not asked for.`);
+      say(`${missing.length} fics are not on Hardcover, and adding them to Hardcover's database was not asked for.`);
       return;
     }
     let left = await this.allowance();
@@ -635,7 +639,7 @@ export class HardcoverSync {
           left = 0;
           this.result.limitReached = true;
           this.result.waiting.push({ id: work.id!, title: work.title, error: 'daily limit reached' });
-          say('Hardcover says the daily limit for new books is reached - no more fic pages will be made today.');
+          say("Hardcover says the daily limit for new books is reached - no more fics will be added to Hardcover's database today.");
           continue;
         }
         if (made) {
@@ -647,13 +651,13 @@ export class HardcoverSync {
           }
         }
       }
-      this.report.progress(done, order.length, 'Making fic pages on Hardcover');
+      this.report.progress(done, order.length, 'Adding fics to Hardcover\'s database');
     }
     if (this.result.booksMade) say(`${this.result.booksMade} ${this.result.booksMade === 1 ? 'fic was' : 'fics were'} newly added to Hardcover's database by FicFairy.`);
-    if (this.result.waiting.length) {
+    if (this.result.limitReached && this.result.waiting.length) {
       say(
-        `Daily limit reached: ${this.result.booksMade} Hardcover fic pages made, ${this.result.waiting.length} could not be made ` +
-          `(Hardcover allows ${DAILY_NEW_BOOKS} new books a day). Sync again tomorrow to make the rest.`,
+        `Daily limit reached: ${this.result.waiting.length} more could not be added to Hardcover's database ` +
+          `(Hardcover allows ${DAILY_NEW_BOOKS} new books a day). Sync again tomorrow to add the rest.`,
       );
     }
   }
@@ -718,9 +722,11 @@ export class HardcoverSync {
       if (error instanceof HardcoverStopped) throw error;
       this.filing = DEFAULT_FILING;
     }
+    const literary = LITERARY_TYPES[this.filing.literary_type_id] ?? `literary type ${this.filing.literary_type_id}`;
+    const reading = READING_FORMATS[this.filing.reading_format_id] ?? `reading format ${this.filing.reading_format_id}`;
     this.report.line(
-      `New fic pages are filed as Fan Fiction, like Hardcover's own: literary type ${this.filing.literary_type_id}, ` +
-        `reading format ${this.filing.reading_format_id}${this.filing.edition_format ? `, format "${this.filing.edition_format}"` : ''}.`,
+      `Fics added to Hardcover's database are filed as Fan Fiction, like Hardcover's own: ${literary}, ${reading}` +
+        `${this.filing.edition_format ? `, edition format "${this.filing.edition_format}"` : ''}.`,
     );
     return this.filing;
   }
@@ -764,15 +770,15 @@ export class HardcoverSync {
         if (updated.update_book?.book?.book_category_id !== FAN_FICTION) {
           const why = (updated.update_book?.errors ?? []).join('; ');
           this.result.notFiled!.push({ id: work.id!, title: work.title, error: why || 'not in the Fan Fiction category' });
-          this.report.line(`work ${work.id}: its new fic page is not filed as Fan Fiction${why ? ` (${why})` : ''} - set it by hand on Hardcover`);
+          this.report.line(`work ${work.id}: added to Hardcover's database, but not filed as Fan Fiction${why ? ` (${why})` : ''} - set it by hand on Hardcover`);
         }
         this.track(work.id!, { book_id: book.id, slug: book.slug ?? '', created_at: new Date(this.now()).toISOString() });
-        this.report.line(`work ${work.id}: made a Hardcover fic page for ${work.title}`);
+        this.report.line(`work ${work.id}: added ${work.title} to Hardcover's database`);
       }
       return { found: { id: book.id, slug: book.slug ?? '' }, created };
     } catch (error) {
       if (error instanceof HardcoverStopped) throw error;
-      this.fail(work, `could not make its fic page: ${describe(error)}`);
+      this.fail(work, `could not add it to Hardcover's database: ${describe(error)}`);
       return null;
     }
   }

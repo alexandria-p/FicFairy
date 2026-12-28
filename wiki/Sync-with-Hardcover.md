@@ -8,7 +8,7 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
 
 ## What it does for each fic
 
-- **Finds the fic on Hardcover** by its title and author. If it is not there, it **makes a page for it**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with the fic's summary and its fandoms as the description.
+- **Finds the fic on Hardcover** by its title and author. If it is not there, it **adds it to Hardcover's database**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with the fic's summary and its fandoms as the description.
 - **Adds it to your profile** as *Read*, at the privacy you choose (only you, to begin with).
 - **Rates it**, if you tick *Rate from bookmark tags*: a bookmark tag like `4`, `4.5`, `4 stars` or `⭐⭐⭐⭐`. Two tags that disagree give no rating, and the sync says so.
 - **Puts your bookmark comment in its private notes.** It is not posted as a review.
@@ -21,7 +21,7 @@ The whole index or only your recs - or just the works you tick, with **Sync with
 
 ## 50 new fic pages a day
 
-Hardcover lets an account add **50 new books a day**. The sync counts what your account has added in the last 24 hours and never asks for more than is left. Fics past the limit are listed as waiting, and the Works tab says so - sync again the next day and it carries on. Fics already on Hardcover are synced whatever the count. You can choose which fics get a page first: recs, then rated, then newest (the default), or newest or oldest bookmarks first.
+Hardcover lets an account add **50 new books a day**. The sync counts what your account has added in the last 24 hours and never asks for more than is left. Fics past the limit are listed as waiting, and the Works tab says so - sync again the next day and it carries on. Fics already on Hardcover are synced whatever the count. You can choose which fics are added first: recs, then rated, then newest (the default), or newest or oldest bookmarks first.
 
 ## Syncing again
 
