@@ -23,9 +23,9 @@
       }
       @case ('signed-out') {
         <p>
-          Adds the fics in your FicFairy index to your Hardcover profile: each marked as read, with your
-          bookmark comment, a star rating from your bookmark's rating tags, and the fic's tags and summary in
-          a private reading journal note. Nothing is fetched from AO3.
+          Adds the fics in your FicFairy index to your Hardcover library: each marked as read, with a star
+          rating from your bookmark's rating tags, and your bookmark comment and tags in a private reading
+          journal entry if you like. Nothing is fetched from AO3.
         </p>
         <p class="hint">Sync with Hardcover needs a Hardcover supporter or librarian account.</p>
         <button type="button" class="button primary sign-in" (click)="signIn()">Sign in with Hardcover</button>
@@ -88,22 +88,48 @@
               }
               @case (2) {
             <fieldset>
-              <legend>Your Hardcover library</legend>
+              <legend>Library entries</legend>
               <p class="hint">Each fic goes into your Hardcover library as <strong>Read</strong>.</p>
-              <p class="hint">Choose whether to create a journal entry for each fic in this sync too.</p>
+              <label class="with-box">
+                <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
+                Rate from bookmark tags
+              </label>
+              <p class="hint nested">
+                A tag like <code>4</code>, <code>4.5</code>, <code>4 star</code>, <code>4 stars</code> or <code>⭐️⭐️⭐️⭐️</code> sets the
+                fic's star rating in your library.
+              </p>
+              <label class="with-box">
+                <input type="checkbox" name="notesComment" [checked]="options().notesComment" (change)="set('notesComment', $any($event.target).checked)" />
+                Add the bookmark comment to the library entry's private notes
+              </label>
+              <p class="hint nested">Only you can see private notes. Notes you already wrote there are replaced.</p>
+              <label class="row">
+                Who can see your library entries
+                <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">
+                  @for (choice of privacy; track choice.id) {
+                    <option [value]="choice.id" [selected]="options().entryPrivacy === choice.id">{{ choice.label }}</option>
+                  }
+                </select>
+              </label>
+            </fieldset>
+              }
+              @case (3) {
+            <fieldset>
+              <legend>Journal entries</legend>
+              <p class="hint">Choose whether to create a private reading journal entry for each fic in this sync too.</p>
               <label class="with-box">
                 <input type="checkbox" name="journal" [checked]="options().journal" (change)="set('journal', $any($event.target).checked)" />
                 Yes, create a journal entry for each fic
               </label>
-              <p class="hint nested">
-                @if (options().journal) {
-                  Your bookmark comment is its text. It is private, and tagged with the fic's fandoms (and <code>rec</code> for a rec).
-                } @else {
-                  Each fic is only marked as read, with your bookmark comment in its private notes.
-                }
-              </p>
+              @if (!options().journal) {
+                <p class="hint nested">Each fic is only marked as read in your library.</p>
+              }
               @if (options().journal) {
                 <div class="nested">
+                  <label class="with-box">
+                    <input type="checkbox" name="journalComment" [checked]="options().journalComment" (change)="set('journalComment', $any($event.target).checked)" />
+                    Add the bookmark comment to the journal entry
+                  </label>
                   <label class="with-box">
                     <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
                     Copy each fic's bookmark tags onto its journal entry
@@ -117,27 +143,20 @@
                   @if (options().useEntryTag) {
                     <input class="text nested" type="text" name="entryTag" aria-label="Tag for every journal entry" [value]="options().entryTag" (change)="set('entryTag', $any($event.target).value.trim() || 'fic')" />
                   }
+                  <label class="with-box">
+                    <input type="checkbox" name="emptyJournal" [checked]="options().emptyJournal" (change)="set('emptyJournal', $any($event.target).checked)" />
+                    Make a journal entry even for a fic with no comment or tags
+                  </label>
+                  <p class="hint nested">
+                    Otherwise a fic gets a journal entry only when it has a comment to add, or bookmark tags to copy
+                    other than a rating or <code>rec</code>. Fandoms, <code>rec</code> and the same-on-every-entry tag
+                    are still added to every entry that is made.
+                  </p>
                 </div>
               }
-              <label class="with-box">
-                <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
-                Rate from bookmark tags
-              </label>
-              <p class="hint nested">
-                A tag like <code>4</code>, <code>4.5</code>, <code>4 star</code>, <code>4 stars</code> or <code>⭐️⭐️⭐️⭐️</code> sets the
-                fic's star rating in your library, journal entry or not.
-              </p>
-              <label class="row">
-                Who can see your entry
-                <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">
-                  @for (choice of privacy; track choice.id) {
-                    <option [value]="choice.id" [selected]="options().entryPrivacy === choice.id">{{ choice.label }}</option>
-                  }
-                </select>
-              </label>
             </fieldset>
               }
-              @case (3) {
+              @case (4) {
             <fieldset>
               <legend>Lists</legend>
               <label class="with-box">
@@ -235,8 +254,7 @@
           @if (result(); as r) {
             <ul class="summary">
               <li>
-                {{ r.made }} {{ r.made === 1 ? 'fic' : 'fics' }} added to your Hardcover profile as read, each with a
-                journal entry. {{ r.updated }} updated, {{ r.unchanged }} unchanged.
+                {{ r.made }} {{ r.made === 1 ? 'fic' : 'fics' }} added to your Hardcover library as read. {{ r.updated }} updated, {{ r.unchanged }} unchanged.
               </li>
               @if (r.booksMade) {
                 <li>

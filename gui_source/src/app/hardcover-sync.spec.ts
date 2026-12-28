@@ -204,10 +204,31 @@ describe('Hardcover sync', () => {
     expect(payload.lists).toEqual(['Fanfiction', 'Fanfiction recs']);
   });
 
-  it('with no journal entry asked for, only marks it read, the comment in its private notes', () => {
-    const payload = payloadFor(work('1', { bookmark_notes: 'Loved it' }), { ...DEFAULT_SYNC_OPTIONS, journal: false });
-    expect(payload.entry).toBeNull();
-    expect(payload.notes).toBe('Loved it');
+  it('puts the comment in the private notes only when asked, journal entry or not', () => {
+    const loved = work('1', { bookmark_notes: 'Loved it' });
+    expect(payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, journal: false }).notes).toBeNull();
+    expect(payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, journal: false }).entry).toBeNull();
+    expect(payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, journal: false, notesComment: true }).notes).toBe('Loved it');
+    const both = payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, notesComment: true });
+    expect(both.notes).toBe('Loved it');
+    expect(both.entry).toBe('Loved it');
+  });
+
+  it('makes a journal entry only for a fic with a comment or tags of its own, unless asked for always', () => {
+    const options = { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true };
+    // fandoms, rec, a rating and the same-on-every-entry tag are not the reader's own to log
+    const bare = work('1', { bookmark_rec: true, bookmark_tags: ['4 stars', 'rec'] });
+    expect(payloadFor(bare, { ...options, useEntryTag: true }).entry).toBeNull();
+    expect(payloadFor(bare, { ...options, emptyJournal: true }).entry).toBe('');
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), options).entry).toBe('yes');
+    expect(payloadFor(work('1', { bookmark_tags: ['comfort'] }), options).entry).toBe('');
+    // tags not being copied count for nothing
+    expect(payloadFor(work('1', { bookmark_tags: ['comfort'] }), DEFAULT_SYNC_OPTIONS).entry).toBeNull();
+    // nor does a comment not being written into it
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journalComment: false }).entry).toBeNull();
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journalComment: false, emptyJournal: true }).entry).toBe('');
+    // and none at all when no journal entries are asked for
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journal: false, emptyJournal: true }).entry).toBeNull();
   });
 
   it('puts a tag of the reader\'s own on every journal note only when asked', () => {
@@ -385,10 +406,10 @@ describe('Hardcover sync', () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
     const store = new MemoryStore();
-    await sync(fake, store, { journal: false }).run([work('1')]);
+    await sync(fake, store, { journal: false, notesComment: true }).run([work('1')]);
     fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: null, privacy_setting_id: 3 }];
     fake.requests = [];
-    const result = await sync(fake, store, { journal: false }).run([work('1', { bookmark_notes: 'a new comment' })]);
+    const result = await sync(fake, store, { journal: false, notesComment: true }).run([work('1', { bookmark_notes: 'a new comment' })]);
     const update = fake.mutations.find((q) => q.includes('update_user_book'))!;
     expect(update).toContain('private_notes: "a new comment"');
     expect(update).not.toContain('status_id');
@@ -419,7 +440,7 @@ describe('Hardcover sync', () => {
     await sync(fake, new MemoryStore(), { journal: false }).run([work('1', { bookmark_notes: 'yes' })]);
     const all = fake.mutations.join('\n');
     expect(all).not.toContain('reading_journal');
-    expect(all).toContain('private_notes: "yes"');
+    expect(all).not.toContain('private_notes');
   });
 
   it('takes a fic off the rec list it put it on once it is no longer a rec, and off no other list', async () => {

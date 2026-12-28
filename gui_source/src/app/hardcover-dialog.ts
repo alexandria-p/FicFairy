@@ -76,13 +76,12 @@ export class HardcoverDialog {
 
   protected readonly ticked = computed(() => this.workIds()?.length ?? 0);
   /** the options, a page at a time: which fics, the library entry, lists, then a review and Start */
-  protected readonly pages = 4;
-  protected readonly pageTitles = ['Which fics', 'Your Hardcover library', 'Lists', 'Review and start'];
+  protected readonly pages = 5;
+  protected readonly pageTitles = ['Which fics', 'Library entries', 'Journal entries', 'Lists', 'Review and start'];
   protected readonly page = signal(1);
   /** what the sync is about to do, in words, for the last page */
   protected readonly review = computed(() => {
     const o = this.options();
-    const privacy = (id: number) => (this.privacy.find((p) => p.id === id)?.label ?? '').toLowerCase();
     const n = this.covered();
     const fics = `${n} ${n === 1 ? 'fic' : 'fics'}`;
     const lines = [
@@ -90,18 +89,28 @@ export class HardcoverDialog {
       o.create
         ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`
         : "Fics not on Hardcover are left out - none are added to Hardcover's database.",
-      `Each is marked Read in your library, visible to ${privacy(o.entryPrivacy)}.`,
+      `Each is marked Read in your library, visible to ${o.entryPrivacy === 1 ? 'everyone' : o.entryPrivacy === 2 ? 'your followers' : 'you only'}.`,
       o.rate ? 'Rated from your bookmark rating tags.' : 'No rating is sent.',
     ];
     if (o.journal) {
-      lines.push(
-        'A private journal entry for each, with your bookmark comment as its text, tagged with its fandoms' +
-          (o.bookmarkTags ? ', rec and your bookmark tags.' : ' and rec.'),
-      );
-      if (o.useEntryTag && o.entryTag.trim()) lines.push(`Every journal entry is also tagged "${o.entryTag.trim()}".`);
+      const content = [o.journalComment ? 'your bookmark comment' : '', o.bookmarkTags ? 'your bookmark tags' : '']
+        .filter(Boolean)
+        .join(' and ');
+      if (o.emptyJournal) {
+        lines.push(`A private journal entry for every fic${content ? `, holding ${content}` : ''}, tagged with its fandoms and rec.`);
+      } else if (content) {
+        lines.push(
+          `A private journal entry for each fic with ${content.replace(' and ', ' or ')} to add, tagged with its fandoms and rec. Fics with ${content.includes(' and ') ? 'neither' : 'none'} get no entry.`,
+        );
+      } else {
+        lines.push('No journal entries - nothing is chosen to put in one.');
+      }
+      if ((o.emptyJournal || content) && o.useEntryTag && o.entryTag.trim())
+        lines.push(`Every journal entry is also tagged "${o.entryTag.trim()}".`);
     } else {
-      lines.push('No journal entries - your bookmark comment goes in each fic\'s private notes.');
+      lines.push('No journal entries.');
     }
+    lines.push(o.notesComment ? "Your bookmark comment goes in each fic's private notes." : 'Private notes are left as they are.');
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
       o.useRecList && o.recList.trim() ? `any recs added to "${o.recList.trim()}" list on Hardcover` : '',

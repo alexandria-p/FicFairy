@@ -36,7 +36,7 @@ describe('the Sync with Hardcover window', () => {
 
   it('remembers the list ticks in this browser, and a list name through being unticked', async () => {
     let w = await open();
-    await w.goTo(3);
+    await w.goTo(4);
     const name = w.el.querySelector<HTMLInputElement>('input[name=mainList]')!;
     name.value = 'Fic shelf';
     name.dispatchEvent(new Event('change'));
@@ -45,7 +45,7 @@ describe('the Sync with Hardcover window', () => {
     w.fixture.destroy();
 
     w = await open();
-    await w.goTo(3);
+    await w.goTo(4);
     expect(w.box('useMainList').checked).toBe(false);
     expect(w.box('useRecList').checked).toBe(false);
     w.box('useMainList').click();
@@ -56,7 +56,7 @@ describe('the Sync with Hardcover window', () => {
   it('reads a choice saved before the lists had ticks of their own', async () => {
     localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ mainList: '', recList: 'Recs' }));
     const w = await open();
-    await w.goTo(3);
+    await w.goTo(4);
     expect(w.box('useMainList').checked).toBe(false);
     expect(w.box('useRecList').checked).toBe(true);
     expect(w.el.querySelector<HTMLInputElement>('input[name=recList]')!.value).toBe('Recs');
@@ -78,7 +78,7 @@ describe('the Sync with Hardcover window', () => {
     localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ createOrder: 'oldest' }));
     const w = await open();
     expect(w.el.querySelector('details.how-it-works')).toBeNull();
-    await w.goTo(4);
+    await w.goTo(5);
     const how = w.el.querySelector<HTMLDetailsElement>('details.how-it-works')!;
     expect(how.open).toBe(false);
     expect(how.querySelector('summary')!.textContent).toContain('Advanced - tell me more about how this sync works');
@@ -87,34 +87,44 @@ describe('the Sync with Hardcover window', () => {
     expect(how.textContent).toContain('updated in place');
   });
 
-  it('asks a page at a time - which fics, the library entry, lists - then reviews the choices before Start', async () => {
+  it('asks a page at a time - which fics, library entries, journal entries, lists - then reviews the choices before Start', async () => {
     const w = await open();
     const step = () => w.el.querySelector('.page-count')!.textContent!;
     const legends = () => [...w.el.querySelectorAll('form legend')].map((l) => l.textContent!.trim());
-    expect(step()).toContain('Step 1 of 4');
+    const next = () => {
+      w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
+      w.fixture.detectChanges();
+    };
+    expect(step()).toContain('Step 1 of 5');
     expect(legends()).toEqual(['Which fics', 'Fics not on Hardcover', 'Which to create first']);
     await w.goTo(2);
-    expect(legends()).toEqual(['Your Hardcover library']);
+    expect(legends()).toEqual(['Library entries']);
     expect(w.el.textContent).toContain('Each fic goes into your Hardcover library as Read.');
+    expect(w.box('rate').checked).toBe(true);
+    expect(w.box('notesComment').checked).toBe(false);
+    expect(w.el.querySelector('select[name=entryPrivacy]')).not.toBeNull();
+    expect(w.el.querySelector('input[name=journal]')).toBeNull();
+    next();
+    expect(legends()).toEqual(['Journal entries']);
+    expect(w.box('journalComment').checked).toBe(true);
+    expect(w.box('emptyJournal').checked).toBe(false);
     // the journal's own choices show only while a journal entry is asked for
-    expect(w.box('bookmarkTags')).not.toBeNull();
     w.box('journal').click();
     w.fixture.detectChanges();
-    expect(w.el.querySelector('input[name=bookmarkTags]')).toBeNull();
-    expect(w.el.querySelector('input[name=useEntryTag]')).toBeNull();
-    expect(w.box('rate')).not.toBeNull();
+    for (const name of ['journalComment', 'bookmarkTags', 'useEntryTag', 'emptyJournal'])
+      expect(w.el.querySelector(`input[name=${name}]`)).toBeNull();
     expect(w.el.textContent).toContain('only marked as read');
     w.box('journal').click();
     w.fixture.detectChanges();
-    w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
-    w.fixture.detectChanges();
+    next();
     expect(legends()).toEqual(['Lists']);
     expect(w.el.querySelector('select[name=listPrivacy]')).not.toBeNull();
-    w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
-    w.fixture.detectChanges();
-    expect(step()).toContain('Step 4 of 4');
+    next();
+    expect(step()).toContain('Step 5 of 5');
     const review = w.el.querySelector('.review')!.textContent!;
     expect(review).toContain('Sync all');
+    expect(review).toContain('A private journal entry for each fic with your bookmark comment to add');
+    expect(review).toContain('Private notes are left as they are.');
     expect(review).toContain(
       'Lists: every fic added to "Fanfiction" list on Hardcover, any recs added to "Fanfiction recs" list on Hardcover. ' +
         'If a new list needs to be made, it will only be visible to you.',
@@ -122,7 +132,7 @@ describe('the Sync with Hardcover window', () => {
     expect([...w.el.querySelectorAll('footer button')].map((b) => b.textContent!.trim())).toEqual(['Back', 'Start sync']);
     w.el.querySelector<HTMLButtonElement>('footer button')!.click();
     w.fixture.detectChanges();
-    expect(step()).toContain('Step 3 of 4');
+    expect(step()).toContain('Step 4 of 5');
   });
 
   it('offers no Sync selected fics for the whole index', async () => {
