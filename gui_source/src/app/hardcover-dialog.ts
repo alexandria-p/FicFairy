@@ -75,6 +75,34 @@ export class HardcoverDialog {
   private stopping = false;
 
   protected readonly ticked = computed(() => this.workIds()?.length ?? 0);
+  /** the options, a page at a time: which fics, the library entry, lists, then a review and Start */
+  protected readonly pages = 4;
+  protected readonly pageTitles = ['Which fics', 'Your Hardcover library', 'Lists', 'Review and start'];
+  protected readonly page = signal(1);
+  /** what the sync is about to do, in words, for the last page */
+  protected readonly review = computed(() => {
+    const o = this.options();
+    const privacy = (id: number) => (this.privacy.find((p) => p.id === id)?.label ?? '').toLowerCase();
+    const n = this.covered();
+    const fics = `${n} ${n === 1 ? 'fic' : 'fics'}`;
+    const lines = [
+      this.workIds() ? `Sync the selected fics: ${fics}.` : o.scope === 'recs' ? `Sync only your recs: ${fics}.` : `Sync all: ${fics}.`,
+      o.create
+        ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`
+        : "Fics not on Hardcover are left out - none are added to Hardcover's database.",
+      `Each is marked Read in your library, visible to ${privacy(o.entryPrivacy)}, with a private journal entry.`,
+      o.rate ? 'Rated from your bookmark rating tags.' : 'No rating is sent.',
+      o.bookmarkTags ? 'Your bookmark tags go on the journal entry (rating tags left out).' : 'Bookmark tags are not sent.',
+    ];
+    if (o.useEntryTag && o.entryTag.trim()) lines.push(`Every journal entry is tagged "${o.entryTag.trim()}".`);
+    const lists = [
+      o.useMainList && o.mainList.trim() ? `every fic on "${o.mainList.trim()}"` : '',
+      o.useRecList && o.recList.trim() ? `recs on "${o.recList.trim()}"` : '',
+      o.fandomLists ? 'a list for each fandom' : '',
+    ].filter(Boolean);
+    lines.push(lists.length ? `Lists: ${lists.join(', ')}; new lists visible to ${privacy(o.listPrivacy)}.` : 'No lists.');
+    return lines;
+  });
   /** the order fics are worked through, in words, for the how-it-works section */
   protected readonly orderWords = computed(() => {
     switch (this.options().createOrder) {
@@ -114,6 +142,15 @@ export class HardcoverDialog {
   constructor() {
     // a membership can end: checked again whenever the window opens signed in
     if (this.session.status() === 'signed-in') void this.check();
+  }
+
+  protected next(): void {
+    if (this.page() < this.pages) this.page.update((n) => n + 1);
+    else void this.start();
+  }
+
+  protected back(): void {
+    this.page.update((n) => Math.max(1, n - 1));
   }
 
   protected set<K extends keyof SyncOptions>(key: K, value: SyncOptions[K]): void {

@@ -47,7 +47,10 @@
         }
 
         @if (session.account()?.allowed && stage() === 'options') {
-          <form class="options" (submit)="$event.preventDefault(); start()">
+          <p class="page-count">Step {{ page() }} of {{ pages }}: {{ pageTitles[page() - 1] }}</p>
+          <form class="options" (submit)="$event.preventDefault(); next()">
+            @switch (page()) {
+              @case (1) {
             <fieldset>
               <legend>Which fics</legend>
               <!-- opened on ticked works, the two others are shown held: the window is for those works -->
@@ -63,32 +66,33 @@
                 <label><input type="radio" name="scope" value="selected" checked /> Sync selected fics ({{ ticked() }})</label>
               }
             </fieldset>
-
             <fieldset>
-              <legend>Lists</legend>
+              <legend>Fics not on Hardcover</legend>
               <label class="with-box">
-                <input type="checkbox" name="useMainList" [checked]="options().useMainList" (change)="set('useMainList', $any($event.target).checked)" />
-                Add fics to a list
+                <input type="checkbox" name="create" [checked]="options().create" (change)="set('create', $any($event.target).checked)" />
+                Add missing fics to Hardcover's database
               </label>
-              @if (options().useMainList) {
-                <input class="text nested" type="text" name="mainList" aria-label="List name" [value]="options().mainList" (change)="set('mainList', $any($event.target).value.trim() || 'Fanfiction')" />
+              <p class="hint nested">
+                Hardcover allows {{ dailyLimit }} new books a day per account. The sync never asks for more: past that,
+                it carries on with the fics already on Hardcover, and says how many are left for tomorrow.
+              </p>
+              @if (asksOrder()) {
+                <fieldset class="nested order">
+                  <legend>Which to create first</legend>
+                  <label><input type="radio" name="createOrder" value="recs-rated-newest" [checked]="options().createOrder === 'recs-rated-newest'" (change)="setOrder('recs-rated-newest')" /> Recs, then rated, then newest bookmarks</label>
+                  <label><input type="radio" name="createOrder" value="newest" [checked]="options().createOrder === 'newest'" (change)="setOrder('newest')" /> Newest bookmarks</label>
+                  <label><input type="radio" name="createOrder" value="oldest" [checked]="options().createOrder === 'oldest'" (change)="setOrder('oldest')" /> Oldest bookmarks</label>
+                </fieldset>
               }
-              <label class="with-box">
-                <input type="checkbox" name="useRecList" [checked]="options().useRecList" (change)="set('useRecList', $any($event.target).checked)" />
-                Add recs to a list
-              </label>
-              @if (options().useRecList) {
-                <input class="text nested" type="text" name="recList" aria-label="Rec list name" [value]="options().recList" (change)="set('recList', $any($event.target).value.trim() || 'Fanfiction recs')" />
-              }
-              <label class="with-box">
-                <input type="checkbox" name="fandomLists" [checked]="options().fandomLists" (change)="set('fandomLists', $any($event.target).checked)" />
-                Make a list for each fandom
-              </label>
-              <p class="hint nested">A list that already exists on your profile is used as it is.</p>
             </fieldset>
-
+              }
+              @case (2) {
             <fieldset>
-              <legend>Your profile entry</legend>
+              <legend>Your Hardcover library</legend>
+              <p class="hint">
+                Each fic goes into your Hardcover library as <strong>Read</strong>, with your bookmark comment in its private
+                notes and a <strong>reading journal entry</strong> holding its summary and tags.
+              </p>
               <label class="with-box">
                 <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
                 Rate from bookmark tags
@@ -114,6 +118,29 @@
                   }
                 </select>
               </label>
+            </fieldset>
+              }
+              @case (3) {
+            <fieldset>
+              <legend>Lists</legend>
+              <label class="with-box">
+                <input type="checkbox" name="useMainList" [checked]="options().useMainList" (change)="set('useMainList', $any($event.target).checked)" />
+                Add fics to a list
+              </label>
+              @if (options().useMainList) {
+                <input class="text nested" type="text" name="mainList" aria-label="List name" [value]="options().mainList" (change)="set('mainList', $any($event.target).value.trim() || 'Fanfiction')" />
+              }
+              <label class="with-box">
+                <input type="checkbox" name="useRecList" [checked]="options().useRecList" (change)="set('useRecList', $any($event.target).checked)" />
+                Add recs to a list
+              </label>
+              @if (options().useRecList) {
+                <input class="text nested" type="text" name="recList" aria-label="Rec list name" [value]="options().recList" (change)="set('recList', $any($event.target).value.trim() || 'Fanfiction recs')" />
+              }
+              <label class="with-box">
+                <input type="checkbox" name="fandomLists" [checked]="options().fandomLists" (change)="set('fandomLists', $any($event.target).checked)" />
+                Make a list for each fandom
+              </label>
               <label class="row">
                 Who can see new lists
                 <select name="listPrivacy" (change)="setPrivacy('listPrivacy', $any($event.target).value)">
@@ -122,29 +149,22 @@
                   }
                 </select>
               </label>
+              <p class="hint">A list that already exists on your profile is used as it is.</p>
             </fieldset>
-
-            <fieldset>
-              <legend>Fics not on Hardcover</legend>
-              <label class="with-box">
-                <input type="checkbox" name="create" [checked]="options().create" (change)="set('create', $any($event.target).checked)" />
-                Add missing fics to Hardcover's database
-              </label>
-              <p class="hint nested">
-                Hardcover allows {{ dailyLimit }} new books a day per account. The sync never asks for more: past that,
-                it carries on with the fics already on Hardcover, and says how many are left for tomorrow.
-              </p>
-              @if (asksOrder()) {
-                <fieldset class="nested order">
-                  <legend>Which to create first</legend>
-                  <label><input type="radio" name="createOrder" value="recs-rated-newest" [checked]="options().createOrder === 'recs-rated-newest'" (change)="setOrder('recs-rated-newest')" /> Recs, then rated, then newest bookmarks</label>
-                  <label><input type="radio" name="createOrder" value="newest" [checked]="options().createOrder === 'newest'" (change)="setOrder('newest')" /> Newest bookmarks</label>
-                  <label><input type="radio" name="createOrder" value="oldest" [checked]="options().createOrder === 'oldest'" (change)="setOrder('oldest')" /> Oldest bookmarks</label>
-                </fieldset>
               }
-            </fieldset>
+              @default {
+            <section class="review" aria-label="Your choices">
+              <h3>Your choices</h3>
+              <ul>
+                @for (line of review(); track line) {
+                  <li>{{ line }}</li>
+                }
+              </ul>
+            </section>
+              }
+            }
           </form>
-
+          @if (page() === pages) {
           <details class="how-it-works">
             <summary>Advanced - tell me more about how this sync works</summary>
             <h3>The order fics are synced in</h3>
@@ -186,6 +206,7 @@
               library - nothing is written into your index. The options above are remembered in this browser.
             </p>
           </details>
+          }
         }
 
         @if (stage() !== 'options') {
@@ -254,9 +275,17 @@
             <span class="covered">{{ covered() }} {{ covered() === 1 ? 'fic' : 'fics' }}</span>
           }
         }
-        <button type="button" class="button" (click)="close()">Cancel</button>
+        @if (session.account()?.allowed && page() > 1) {
+          <button type="button" class="button" (click)="back()">Back</button>
+        } @else {
+          <button type="button" class="button" (click)="close()">Cancel</button>
+        }
         @if (session.account()?.allowed) {
-          <button type="button" class="button primary" [disabled]="!canStart()" (click)="start()">Start sync</button>
+          @if (page() < pages) {
+            <button type="button" class="button primary next" (click)="next()">Next</button>
+          } @else {
+            <button type="button" class="button primary" [disabled]="!canStart()" (click)="start()">Start sync</button>
+          }
         }
       }
       @case ('running') {

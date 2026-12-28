@@ -19,7 +19,15 @@ async function open(workIds: string[] | null = null) {
   const el = fixture.nativeElement as HTMLElement;
   const box = (name: string) => el.querySelector<HTMLInputElement>(`input[name=${name}]`)!;
   const radio = (value: string) => el.querySelector<HTMLInputElement>(`input[name=scope][value=${value}]`);
-  return { fixture, el, box, radio };
+  /** Next until the window is on that page */
+  const goTo = async (page: number) => {
+    for (let i = 1; i < page; i++) {
+      el.querySelector<HTMLButtonElement>('footer button.next')!.click();
+      fixture.detectChanges();
+    }
+    await fixture.whenStable();
+  };
+  return { fixture, el, box, radio, goTo };
 }
 
 describe('the Sync with Hardcover window', () => {
@@ -28,6 +36,7 @@ describe('the Sync with Hardcover window', () => {
 
   it('remembers the list ticks in this browser, and a list name through being unticked', async () => {
     let w = await open();
+    await w.goTo(3);
     const name = w.el.querySelector<HTMLInputElement>('input[name=mainList]')!;
     name.value = 'Fic shelf';
     name.dispatchEvent(new Event('change'));
@@ -36,6 +45,7 @@ describe('the Sync with Hardcover window', () => {
     w.fixture.destroy();
 
     w = await open();
+    await w.goTo(3);
     expect(w.box('useMainList').checked).toBe(false);
     expect(w.box('useRecList').checked).toBe(false);
     w.box('useMainList').click();
@@ -46,6 +56,7 @@ describe('the Sync with Hardcover window', () => {
   it('reads a choice saved before the lists had ticks of their own', async () => {
     localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ mainList: '', recList: 'Recs' }));
     const w = await open();
+    await w.goTo(3);
     expect(w.box('useMainList').checked).toBe(false);
     expect(w.box('useRecList').checked).toBe(true);
     expect(w.el.querySelector<HTMLInputElement>('input[name=recList]')!.value).toBe('Recs');
@@ -66,12 +77,39 @@ describe('the Sync with Hardcover window', () => {
   it('explains how the sync works in a section folded away, naming the order picked', async () => {
     localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ createOrder: 'oldest' }));
     const w = await open();
+    expect(w.el.querySelector('details.how-it-works')).toBeNull();
+    await w.goTo(4);
     const how = w.el.querySelector<HTMLDetailsElement>('details.how-it-works')!;
     expect(how.open).toBe(false);
     expect(how.querySelector('summary')!.textContent).toContain('Advanced - tell me more about how this sync works');
     expect(how.textContent).toContain('oldest bookmarks first');
     expect(how.textContent).toContain('50 new books');
     expect(how.textContent).toContain('updated in place');
+  });
+
+  it('asks a page at a time - which fics, the library entry, lists - then reviews the choices before Start', async () => {
+    const w = await open();
+    const step = () => w.el.querySelector('.page-count')!.textContent!;
+    const legends = () => [...w.el.querySelectorAll('form legend')].map((l) => l.textContent!.trim());
+    expect(step()).toContain('Step 1 of 4');
+    expect(legends()).toEqual(['Which fics', 'Fics not on Hardcover', 'Which to create first']);
+    await w.goTo(2);
+    expect(legends()).toEqual(['Your Hardcover library']);
+    expect(w.el.textContent).toContain('reading journal entry');
+    w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
+    w.fixture.detectChanges();
+    expect(legends()).toEqual(['Lists']);
+    expect(w.el.querySelector('select[name=listPrivacy]')).not.toBeNull();
+    w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
+    w.fixture.detectChanges();
+    expect(step()).toContain('Step 4 of 4');
+    const review = w.el.querySelector('.review')!.textContent!;
+    expect(review).toContain('Sync all');
+    expect(review).toContain('every fic on "Fanfiction"');
+    expect([...w.el.querySelectorAll('footer button')].map((b) => b.textContent!.trim())).toEqual(['Back', 'Start sync']);
+    w.el.querySelector<HTMLButtonElement>('footer button')!.click();
+    w.fixture.detectChanges();
+    expect(step()).toContain('Step 3 of 4');
   });
 
   it('offers no Sync selected fics for the whole index', async () => {

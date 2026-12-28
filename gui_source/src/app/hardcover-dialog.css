@@ -310,3 +310,21 @@ fieldset label.held-choice {
   margin: 4px 0;
   padding-left: 22px;
 }
+
+.page-count {
+  margin: 4px 0 10px;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+
+.review h3 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  color: var(--text-strong);
+}
+
+.review ul {
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.5;
+}
