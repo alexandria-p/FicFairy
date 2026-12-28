@@ -67,6 +67,9 @@ publish-url = "https://test.pypi.org/legacy/"
 explicit = true
 
 [tool.pytest.ini_options]
+# a test still going after this many seconds prints where every thread is, so a hang
+# on CI (which only says the job ran out of time) names the test and the line it is on
+faulthandler_timeout = 120
 markers = [
     "ebook: exercises a downloaded ebook fixture file (auto-applied in conftest.py)",
     "fichub: runs the real FicHub step (conftest.py skips it everywhere else)",
