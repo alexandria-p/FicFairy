@@ -422,6 +422,11 @@ export class HardcoverApi {
   dailyRemaining: number | null = null;
   /** how many requests this sync has sent */
   sent = 0;
+  /**
+   * told of every request Hardcover did not answer cleanly - its status and what it said - so the
+   * sync's log holds them; set by the sync
+   */
+  onFailure: ((line: string) => void) | null = null;
 
   constructor(
     private readonly session: Pick<HardcoverSession, 'token' | 'forgetAccessToken'>,
@@ -445,26 +450,47 @@ export class HardcoverApi {
       this.sent++;
       const daily = Number(response.headers.get('x-ratelimit-daily-remaining'));
       if (response.headers.has('x-ratelimit-daily-remaining') && Number.isFinite(daily)) this.dailyRemaining = daily;
-      if (response.status === 401 && attempt === 0) {
-        this.session.forgetAccessToken();
-        continue;
+      if (!response.ok) {
+        const said = await bodyOf(response);
+        this.failed(query, response.status, said);
+        if (response.status === 401 && attempt === 0) {
+          this.session.forgetAccessToken();
+          continue;
+        }
+        if (response.status !== 429 || attempt >= 5) {
+          throw new HardcoverError(`Hardcover answered ${response.status}${errorWords(said)}.`, response.status);
+        }
       }
-      if (response.status === 429 && attempt < 5) {
+      if (response.status === 429) {
         const after = Number(response.headers.get('retry-after'));
         await this.browser.wait((Number.isFinite(after) && after > 0 ? after : 30) * 1000);
         this.tokens = 0;
         this.filledAt = this.browser.now();
         continue;
       }
-      if (!response.ok) {
-        throw new HardcoverError(`Hardcover answered ${response.status}.`, response.status);
+      const text = await response.text();
+      let body: { data?: T; errors?: { message?: string; extensions?: { code?: string } }[] };
+      try {
+        body = JSON.parse(text);
+      } catch {
+        this.failed(query, response.status, text);
+        throw new HardcoverError(`Hardcover answered ${response.status} with something that is not JSON.`, response.status);
       }
-      const body = (await response.json()) as { data?: T; errors?: { message?: string }[] };
       if (body.errors?.length) {
-        throw new HardcoverError(body.errors.map((e) => e.message ?? 'an error').join('; '));
+        this.failed(query, response.status, JSON.stringify(body.errors));
+        throw new HardcoverError(
+          body.errors.map((e) => `${e.message ?? 'an error'}${e.extensions?.code ? ` (${e.extensions.code})` : ''}`).join('; '),
+          response.status,
+        );
       }
       return body.data as T;
     }
+  }
+
+  /** a request Hardcover did not answer cleanly, said in the sync's log: which request, the status, and the body */
+  private failed(query: string, status: number, body: string): void {
+    const what = requestName(query);
+    this.onFailure?.(`Hardcover request failed${what ? ` (${what})` : ''}: HTTP ${status}${body.trim() ? ` - ${clip(body)}` : ' - no body'}`);
   }
 
   private async take(cost: number): Promise<void> {
@@ -481,6 +507,51 @@ export class HardcoverApi {
       await this.browser.wait(Math.min(wait, 1000));
     }
   }
+}
+
+/** the most of a response body the log keeps */
+export const LOGGED_BODY_CHARS = 2000;
+
+function clip(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > LOGGED_BODY_CHARS ? `${flat.slice(0, LOGGED_BODY_CHARS)}... (${flat.length} characters in all)` : flat;
+}
+
+/** a response's body as text, or '' when it cannot be read */
+async function bodyOf(response: Response): Promise<string> {
+  try {
+    return await response.text();
+  } catch {
+    return '';
+  }
+}
+
+/** Hardcover's own words for a refusal - `{ error, error_description }` - for the error's message */
+function errorWords(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: unknown; error_description?: unknown; message?: unknown };
+    const words = [parsed.error, parsed.error_description ?? parsed.message].filter((w) => typeof w === 'string' && w).join(': ');
+    return words ? `: ${words}` : '';
+  } catch {
+    return body.trim() ? `: ${clip(body).slice(0, 200)}` : '';
+  }
+}
+
+/** what a request was for: its top-level fields' names, aliases aside - `insert_book, update_book` */
+export function requestName(query: string): string {
+  const open = query.indexOf('{');
+  if (open < 0) return '';
+  let depth = 0;
+  let flat = '';
+  for (const ch of query.slice(open + 1, query.lastIndexOf('}'))) {
+    if (ch === '(' || ch === '{') depth++;
+    else if (ch === ')' || ch === '}') depth--;
+    else if (depth === 0) flat += ch;
+  }
+  const names = flat
+    .split(/[\s:]+/)
+    .filter((w) => /^\w+$/.test(w) && !/^m\d+$/.test(w));
+  return [...new Set(names)].join(', ');
 }
 
 /** the sync was stopped: not an error, and never reported as one */

@@ -317,6 +317,8 @@ export class HardcoverDialog {
     this.visit.note(`Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : options.scope})`);
     try {
       api = this.api();
+      // a refusal during the account check is said too; the sync takes it over from here
+      api.onFailure = say;
       // checked at every sync, not only at sign-in
       const account = await this.session.checkAccount(api);
       if (!account.allowed) {

@@ -759,6 +759,8 @@ export class HardcoverSync {
     private readonly report: SyncReport,
     private readonly now: () => number = () => Date.now(),
   ) {
+    // every request Hardcover refused, in the sync's log with its status and what Hardcover said
+    api.onFailure = (line) => this.report.line(line);
     this.result = {
       at: new Date(now()).toISOString(),
       finished: false,

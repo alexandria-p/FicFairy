@@ -52,6 +52,8 @@ FicFairy keeps track of what it has synced in `hardcover/<your Hardcover account
 - The sync runs **in this page**: keep the tab open until it finishes. It can't run while a run is going, and runs wait for it.
 - It is not offered in guest mode, and is held while debug mode shows dummy data.
 
+**When Hardcover refuses a request**, the sync's log says which request, the HTTP status and what Hardcover answered (the first 2,000 characters of it) - in the window and in the log History keeps, for reporting a problem.
+
 **History.** Every sync is listed in the History tab, like a run: which Hardcover account, what it was set to do, how many fics it looked at and requests it sent, and folded lists of the fics added to your profile, updated, and newly added to Hardcover's database. **Download issues** lists what it could not sync, what is waiting for the daily limit, rating-tag conflicts and fic pages not filed as Fan Fiction. A sync has no Retry - start it again from its window; it only sends what changed. A sync whose page was closed mid-way shows as interrupted after ten minutes.
 
 The tab has to stay open while a sync runs - there is no background sync.

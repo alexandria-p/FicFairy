@@ -96,6 +96,8 @@ class FakeHardcover {
   }
 
   tagCategories: { category: string; slug: string }[] = [];
+  /** set by the sync, as on the real api */
+  onFailure: ((line: string) => void) | null = null;
 
   private answer(query: string, variables: Record<string, unknown>): unknown {
     if (query.includes('tag_categories')) return { tag_categories: this.tagCategories };
@@ -399,6 +401,14 @@ describe('Hardcover sync', () => {
     expect(other.mutations.join('\n')).toContain('category: "Content Warning", spoiler: false');
     expect(payloadFor(work('1', { warnings: ['No Archive Warnings Apply'] }), { ...DEFAULT_SYNC_OPTIONS, bookWarnings: true }).bookWarnings).toEqual([]);
     expect(payloadFor(fic, DEFAULT_SYNC_OPTIONS).bookWarnings).toEqual([]);
+  });
+
+  it("puts every request Hardcover refused into the sync's log", () => {
+    const fake = new FakeHardcover();
+    const lines: string[] = [];
+    sync(fake, new MemoryStore(), {}, lines);
+    fake.onFailure!('Hardcover request failed (insert_book): HTTP 400 - {"error":"Malformed request body"}');
+    expect(lines).toEqual(['Hardcover request failed (insert_book): HTTP 400 - {"error":"Malformed request body"}']);
   });
 
   it('works out which tags are spoilers: the bookmark tags that are nothing else', () => {
