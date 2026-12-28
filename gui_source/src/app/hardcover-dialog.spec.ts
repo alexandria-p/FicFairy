@@ -105,7 +105,10 @@ describe('the Sync with Hardcover window', () => {
     expect(step()).toContain('Step 4 of 4');
     const review = w.el.querySelector('.review')!.textContent!;
     expect(review).toContain('Sync all');
-    expect(review).toContain('every fic on "Fanfiction"');
+    expect(review).toContain(
+      'Lists: every fic added to "Fanfiction" list on Hardcover, any recs added to "Fanfiction recs" list on Hardcover. ' +
+        'If a new list needs to be made, it will only be visible to you.',
+    );
     expect([...w.el.querySelectorAll('footer button')].map((b) => b.textContent!.trim())).toEqual(['Back', 'Start sync']);
     w.el.querySelector<HTMLButtonElement>('footer button')!.click();
     w.fixture.detectChanges();

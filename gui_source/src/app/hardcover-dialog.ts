@@ -96,11 +96,16 @@ export class HardcoverDialog {
     ];
     if (o.useEntryTag && o.entryTag.trim()) lines.push(`Every journal entry is tagged "${o.entryTag.trim()}".`);
     const lists = [
-      o.useMainList && o.mainList.trim() ? `every fic on "${o.mainList.trim()}"` : '',
-      o.useRecList && o.recList.trim() ? `recs on "${o.recList.trim()}"` : '',
-      o.fandomLists ? 'a list for each fandom' : '',
+      o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
+      o.useRecList && o.recList.trim() ? `any recs added to "${o.recList.trim()}" list on Hardcover` : '',
+      o.fandomLists ? 'each fic added to a list for each of its fandoms' : '',
     ].filter(Boolean);
-    lines.push(lists.length ? `Lists: ${lists.join(', ')}; new lists visible to ${privacy(o.listPrivacy)}.` : 'No lists.');
+    const seenBy = o.listPrivacy === 2 ? 'your followers' : 'you';
+    lines.push(
+      lists.length
+        ? `Lists: ${lists.join(', ')}. If a new list needs to be made, it will ${o.listPrivacy === 1 ? 'be visible to everyone' : `only be visible to ${seenBy}`}.`
+        : 'No lists.',
+    );
     return lines;
   });
   /** the order fics are worked through, in words, for the how-it-works section */
