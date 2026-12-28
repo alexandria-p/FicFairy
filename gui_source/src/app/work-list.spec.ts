@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { WorkList } from './work-list';
 import { Library } from './library';
 import { Bookmark } from './bookmarks';
+import { HardcoverState } from './hardcover-state';
+import { HardcoverSession } from './hardcover';
+import { wordBound } from './work-list';
 
 /**
  * Narrowing a listing that is already on disk.
@@ -768,5 +771,64 @@ describe('WorkList provenance', () => {
     expect(badges).toHaveLength(1);
     expect(badges[0].textContent).toContain('From FicHub');
     expect(badges[0].getAttribute('title')).toContain('EPUB, PDF');
+  });
+});
+
+describe('WorkList filtering by length, completion and Hardcover', () => {
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({ imports: [WorkList] }).compileComponents();
+  });
+
+  const SIZED = [
+    { ...work({ id: '1', title: 'Short and done' }), words: 900, chapters_published: 1, chapters_total: 1 },
+    { ...work({ id: '2', title: 'Long and going' }), words: 120000, chapters_published: 5, chapters_total: null },
+    { ...work({ id: '3', title: 'Middling and done' }), words: 30000, chapters_published: 3, chapters_total: 3 },
+    { ...work({ id: '4', title: 'No count' }), words: null, chapters_published: 2, chapters_total: 4 },
+  ] as Bookmark[];
+
+  async function choose(name: string, value: string) {
+    const select = element.querySelector<HTMLSelectElement>(`select[name="${name}"]`)!;
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+  }
+
+  it('narrows to complete works, or to works in progress', async () => {
+    await listing(SIZED);
+    await choose('completeFilter', 'complete');
+    expect(shownTitles().sort()).toEqual(['Middling and done', 'Short and done']);
+    await choose('completeFilter', 'incomplete');
+    expect(shownTitles().sort()).toEqual(['Long and going', 'No count']);
+  });
+
+  it('narrows by word count, both ends counting, and leaves out a work with no count', async () => {
+    await listing(SIZED);
+    await type('wordsFrom', '900');
+    await type('wordsTo', '30,000');
+    expect(shownTitles().sort()).toEqual(['Middling and done', 'Short and done']);
+    await type('wordsTo', '');
+    expect(shownTitles().sort()).toEqual(['Long and going', 'Middling and done', 'Short and done']);
+  });
+
+  it('takes no notice of a word count that is not a number', async () => {
+    await listing(SIZED);
+    await type('wordsFrom', 'lots');
+    expect(shownCount()).toBe(4);
+    expect(element.querySelector('.filtered-note')).toBeNull();
+    expect(wordBound('12 000')).toBe(12000);
+    expect(wordBound('')).toBeNull();
+  });
+
+  it('offers the Hardcover filter only while the sync is, and narrows to synced works or the rest', async () => {
+    await listing(SIZED);
+    expect(element.querySelector('select[name="syncedFilter"]')).toBeNull();
+
+    Object.defineProperty(TestBed.inject(HardcoverSession), "configured", { value: () => true });
+    TestBed.inject(HardcoverState).synced.set(new Map([['3', { syncs: [{ at: '2026-12-01T00:00:00Z' }] } as never]]));
+    await listing(SIZED);
+    await choose('syncedFilter', 'synced');
+    expect(shownTitles()).toEqual(['Middling and done']);
+    await choose('syncedFilter', 'unsynced');
+    expect(shownTitles().sort()).toEqual(['Long and going', 'No count', 'Short and done']);
   });
 });

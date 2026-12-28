@@ -286,6 +286,34 @@ describe('History', () => {
     expect(said).not.toContain('save images');
   });
 
+  it('lists a Hardcover sync with its account and what it synced, and offers no Retry', async () => {
+    await show([
+      aRun({
+        action: 'hardcover',
+        actionName: 'Sync with Hardcover',
+        status: 'partial',
+        options: { scope: 'all', workCount: 0, journal: true, journalComment: true, journalPrivacy: 3, entryPrivacy: 3 },
+        hardcover: {
+          account: 'example_reader', requests: 9, considered: 3, unchanged: 1,
+          added: ['1'], updated: ['2'], booksMade: ['1'],
+          failures: [{ id: '3', title: 'Three', error: 'refused' }],
+          waiting: [], ratingConflicts: [], notFiled: [], limitReached: false, savedAt: '',
+        },
+      }),
+    ]);
+
+    expect(element.querySelector('button.retry')).toBeNull();
+    const settings = element.querySelector('.run-settings')!;
+    expect(settings.textContent).toContain('Hardcover account');
+    expect(settings.textContent).not.toContain('AO3 account');
+    expect(settings.textContent).not.toContain('File types');
+    expect(settings.querySelector('.hardcover-summary')?.textContent?.replace(/\s+/g, ' ')).toContain('3 fics looked at, 1 unchanged since the last sync, 9 requests sent to Hardcover');
+    expect(settings.textContent).toContain('journal entries with the comment');
+    const groups = Array.from(element.querySelectorAll('.ids summary')).map((d) => d.textContent?.replace(/\s+/g, ' ').trim());
+    expect(groups).toEqual(['Added to your Hardcover profile 1', 'Updated on Hardcover 1', "Newly added to Hardcover's database 1"]);
+    expect(element.textContent).toContain('Download issues (1)');
+  });
+
   it('names the AO3 account each run logged in as', async () => {
     await show([aRun({ username: 'Someone' }), aRun({ file: 'older.json', id: 'older' })]);
 

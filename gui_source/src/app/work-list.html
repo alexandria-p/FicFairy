@@ -97,6 +97,38 @@
     </label>
 
     <label class="filter-field">
+      <span>Complete</span>
+      <select name="completeFilter" [value]="completeFilter()" (change)="completeFilter.set($any($event.target).value)">
+        <option value="">Complete or not</option>
+        <option value="complete">Complete works only</option>
+        <option value="incomplete">Works in progress only</option>
+      </select>
+    </label>
+
+    <label class="filter-field">
+      <span>Words from</span>
+      <input type="text" inputmode="numeric" name="wordsFrom" placeholder="e.g. 1,000" [value]="wordsFrom()"
+        (input)="wordsFrom.set($any($event.target).value)" />
+    </label>
+
+    <label class="filter-field">
+      <span>Words to</span>
+      <input type="text" inputmode="numeric" name="wordsTo" placeholder="e.g. 50,000" [value]="wordsTo()"
+        (input)="wordsTo.set($any($event.target).value)" />
+    </label>
+
+    @if (hardcoverOffered()) {
+      <label class="filter-field">
+        <span>Hardcover</span>
+        <select name="syncedFilter" [value]="syncedFilter()" (change)="syncedFilter.set($any($event.target).value)">
+          <option value="">Synced or not</option>
+          <option value="synced">Synced with Hardcover</option>
+          <option value="unsynced">Not synced</option>
+        </select>
+      </label>
+    }
+
+    <label class="filter-field">
       <span>Title contains</span>
       <input
         type="search"

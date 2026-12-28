@@ -12,6 +12,8 @@ import {
 import { HelperConnection } from './helper-connection';
 import { DropboxHandover } from './dropbox';
 import type { AppStatus } from './updates';
+import type { HardcoverRunInfo } from './hardcover-history';
+import { isHardcoverRun, staleSync } from './hardcover-history';
 
 /**
  * Talks to the local helper (ao3downloader.server) that actually performs downloads.
@@ -436,6 +438,8 @@ export interface RunHistory {
   logPruned?: number;
   /** where its indexing broke off - absent on older runs */
   indexFailures?: IndexGap[];
+  /** a Hardcover sync's own record (`action: 'hardcover'`) - what it synced, and to which account */
+  hardcover?: HardcoverRunInfo;
   /**
    * How far the run got, as it saved it - see helper_files/RESUMING.md. `stepPlan` is the steps it set out
    * to take, `steps` how each had gone when it last saved.
@@ -472,6 +476,22 @@ export function baselineOf(run: RunHistory): string {
  * alone is a word a fic could plausibly use. No work or collection record carries all of
  * `action`, `status` and `started`.
  */
+/** writes a record still saying `running` as interrupted - only if its file still says running */
+async function markInterrupted(store: LibraryStore, run: RunHistory): Promise<boolean> {
+  const path = `runs/${run.file}`;
+  try {
+    const record = JSON.parse((await store.read(path)) ?? '') as Record<string, unknown>;
+    if (record['status'] !== 'running') return false;
+    record['status'] = 'interrupted';
+    await store.write(path, new Response(JSON.stringify(record, null, 2)));
+    noteRunEnded(store, run.file);
+    run.status = 'interrupted';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isRunRecord(parsed: unknown): boolean {
   if (!parsed || typeof parsed !== 'object') return false;
   const record = parsed as Record<string, unknown>;
@@ -914,27 +934,19 @@ export class Jobs {
       // only the records not already known to have ended - see readUnsettledRuns - unless the
       // caller has the history in hand (the History tab), whose runs are then marked in place
       // so it need not read it all again
-      const running = (history ?? (await readUnsettledRuns(store))).filter(
-        (run) => run.status === 'running' && this.isThisHelpers(run),
-      );
-      if (!running.length) return 0;
+      const unsettled = (history ?? (await readUnsettledRuns(store))).filter((run) => run.status === 'running');
+      // a Hardcover sync is the page's, not the helper's: only one left by a closed page is marked
+      for (const run of unsettled.filter((run) => staleSync(run))) {
+        if (await markInterrupted(store, run)) settled++;
+      }
+      const running = unsettled.filter((run) => !isHardcoverRun(run) && this.isThisHelpers(run));
+      if (!running.length) return settled;
       const answered = await this.activeJobs();
-      if (answered === null) return 0;
+      if (answered === null) return settled;
       const active = new Set(answered);
       for (const run of running) {
         if (active.has(run.id)) continue;
-        const path = `runs/${run.file}`;
-        try {
-          const record = JSON.parse((await store.read(path)) ?? '') as Record<string, unknown>;
-          if (record['status'] !== 'running') continue;
-          record['status'] = 'interrupted';
-          await store.write(path, new Response(JSON.stringify(record, null, 2)));
-          noteRunEnded(store, run.file);
-          run.status = 'interrupted';
-          settled++;
-        } catch {
-          continue;
-        }
+        if (await markInterrupted(store, run)) settled++;
       }
     } catch {
       return settled;

@@ -128,6 +128,16 @@ export class WorkList {
   protected readonly missingIndex = signal(false);
   /** works with a work skin saved - AO3's, or one you uploaded */
   protected readonly withSkin = signal(false);
+  /**
+   * Finished or not, as AO3 last said (a work: every chapter out; a series: marked complete).
+   * A row with no index entry cannot say, so either choice leaves it out.
+   */
+  protected readonly completeFilter = signal<'' | 'complete' | 'incomplete'>('');
+  /** word count bounds, both inclusive; '' for no bound. A row with no count is left out by either */
+  protected readonly wordsFrom = signal('');
+  protected readonly wordsTo = signal('');
+  /** synced with Hardcover from this browser's account, or not - only offered while the sync is */
+  protected readonly syncedFilter = signal<'' | 'synced' | 'unsynced'>('');
   /** hidden works are left out unless this is ticked - and then shown, marked as hidden */
   protected readonly showHidden = signal(false);
   /** tags a work must carry, every one of them, and tags it must not carry - as on ao3 */
@@ -175,6 +185,10 @@ export class WorkList {
         this.recommended() ||
         this.missingIndex() ||
         this.withSkin() ||
+        this.completeFilter() ||
+        wordBound(this.wordsFrom()) !== null ||
+        wordBound(this.wordsTo()) !== null ||
+        (this.hardcoverOffered() && this.syncedFilter()) ||
         this.includeTags().length ||
         this.excludeTags().length
       ),
@@ -211,6 +225,10 @@ export class WorkList {
     const recommended = this.recommended();
     const missingIndex = this.missingIndex();
     const withSkin = this.withSkin();
+    const complete = this.completeFilter();
+    const wordsFrom = wordBound(this.wordsFrom());
+    const wordsTo = wordBound(this.wordsTo());
+    const synced = this.hardcoverOffered() ? this.syncedFilter() : '';
 
     return this.visibleWorks().filter((work) => {
       if (missingIndex && !work.unindexed && !work.placeholder) return false;
@@ -225,6 +243,17 @@ export class WorkList {
       if (withNotes && !(work.bookmark_notes ?? '').trim()) return false;
       if (recommended && !work.bookmark_rec) return false;
       if (withSkin && !this.hasSkin(work)) return false;
+      if (complete) {
+        if (work.unindexed || work.placeholder) return false;
+        if (isEntryComplete(work) !== (complete === 'complete')) return false;
+      }
+      if (wordsFrom !== null || wordsTo !== null) {
+        const words = typeof work.words === 'number' ? work.words : null;
+        if (words === null) return false;
+        if (wordsFrom !== null && words < wordsFrom) return false;
+        if (wordsTo !== null && words > wordsTo) return false;
+      }
+      if (synced && !!this.syncedOf(work) !== (synced === 'synced')) return false;
       if (!matchesTags(work, include, exclude)) return false;
       if (title && !(work.title ?? '').toLowerCase().includes(title)) return false;
       if (author && !(work.authors ?? []).some((name) =>
@@ -1109,6 +1138,10 @@ export class WorkList {
     this.missingIndex.set(false);
     this.withSkin.set(false);
     this.recommended.set(false);
+    this.completeFilter.set('');
+    this.wordsFrom.set('');
+    this.wordsTo.set('');
+    this.syncedFilter.set('');
     this.includeTags.set([]);
     this.excludeTags.set([]);
     this.sortBy.set(DEFAULT_SORT);
@@ -1347,4 +1380,10 @@ function countOf(items: { works: string[]; externals: string[] }): string {
 /** '1 work', '3 works' */
 function worksCount(n: number): string {
   return `${n.toLocaleString()} ${n === 1 ? 'work' : 'works'}`;
+}
+
+/** a typed word count bound, commas and spaces allowed; null for none or for nonsense */
+export function wordBound(text: string): number | null {
+  const digits = text.replace(/[\s,._']/g, '');
+  return /^\d+$/.test(digits) ? Number(digits) : null;
 }

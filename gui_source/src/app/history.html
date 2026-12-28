@@ -191,13 +191,17 @@
 
         @if (run.status === 'interrupted') {
           <p class="hint">
-            @if (run.background) {
+            @if (isHardcoverRun(run)) {
+              This sync never reported finishing - the page was closed while it was going.
+              Everything it synced before then is kept, and syncing again carries on from there.
+            } @else if (run.background) {
               This background run never reported finishing - the helper stopped or restarted
-              while it was going (a crash, a deploy, or its window closed).
+              while it was going (a crash, a deploy, or its window closed). Anything it had
+              already saved is still on disk.
             } @else {
               This run never reported finishing - the page was closed, or the helper stopped.
+              Anything it had already saved is still on disk.
             }
-            Anything it had already saved is still on disk.
           </p>
         }
 
@@ -286,12 +290,24 @@
         }
 
         <dl class="run-settings">
-          @if (run.username) {
-            <dt>AO3 account</dt>
-            <dd class="run-account">{{ run.username }}</dd>
+          @if (run.hardcover; as hc) {
+            <dt>Hardcover account</dt>
+            <dd class="run-account">{{ hc.account }}</dd>
+            <dt>Synced</dt>
+            <dd class="hardcover-summary">
+              {{ hc.considered | number }} {{ hc.considered === 1 ? 'fic' : 'fics' }} looked at,
+              {{ hc.unchanged | number }} unchanged since the last sync,
+              {{ hc.requests | number }} {{ hc.requests === 1 ? 'request' : 'requests' }} sent to Hardcover
+              @if (hc.limitReached) { &middot; the daily limit for new books was reached }
+            </dd>
+          } @else {
+            @if (run.username) {
+              <dt>AO3 account</dt>
+              <dd class="run-account">{{ run.username }}</dd>
+            }
+            <dt>File types</dt>
+            <dd>{{ run.filetypes.join(', ') || 'none' }}</dd>
           }
-          <dt>File types</dt>
-          <dd>{{ run.filetypes.join(', ') || 'none' }}</dd>
           @if (settingsOf(run).length) {
             <dt>Options</dt>
             <dd>{{ settingsOf(run).join(', ') }}</dd>

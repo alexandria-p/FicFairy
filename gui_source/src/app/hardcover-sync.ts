@@ -138,6 +138,10 @@ export interface SyncResult {
   made: number;
   updated: number;
   booksMade: number;
+  /** the works behind those counts, for the sync's History record - absent on a file from before */
+  addedIds?: string[];
+  updatedIds?: string[];
+  booksMadeIds?: string[];
   limitReached: boolean;
   /** fics that need a fic page this sync could not make: the daily limit, or not asked to */
   waiting: SyncProblem[];
@@ -518,6 +522,9 @@ export class HardcoverSync {
       made: 0,
       updated: 0,
       booksMade: 0,
+      addedIds: [],
+      updatedIds: [],
+      booksMadeIds: [],
       limitReached: false,
       waiting: [],
       failures: [],
@@ -672,6 +679,7 @@ export class HardcoverSync {
           if (made.created) {
             left--;
             this.result.booksMade++;
+            this.result.booksMadeIds!.push(work.id!);
             if (!left) this.result.limitReached = true;
           }
         }
@@ -1048,8 +1056,13 @@ export class HardcoverSync {
     record.sent = fingerprint(prints);
     if (changed.length) {
       record.syncs = [...(record.syncs ?? []), { at: new Date(this.now()).toISOString(), did: made ? 'made' : 'updated', changed }];
-      if (made) this.result.made++;
-      else this.result.updated++;
+      if (made) {
+        this.result.made++;
+        this.result.addedIds!.push(id);
+      } else {
+        this.result.updated++;
+        this.result.updatedIds!.push(id);
+      }
       this.report.line(`work ${id}: ${made ? 'added to' : 'updated on'} your Hardcover profile (${changed.join(', ')})`);
     }
   }

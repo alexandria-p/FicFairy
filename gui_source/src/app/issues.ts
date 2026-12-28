@@ -1,3 +1,4 @@
+import type { SyncProblem } from './hardcover-sync';
 import { FicHubOlder, IndexGap, RepairClash, RunHistory, WorkFailure } from './jobs';
 import { writtenDate } from './preferences';
 
@@ -21,6 +22,11 @@ export interface RunIssues {
   skinFailures?: WorkFailure[];
   /** works whose html was downloaded and whose skin was never fetched */
   skinsPending?: string[];
+  /** a Hardcover sync's: what it could not sync, what waits for tomorrow, and the rest to fix by hand */
+  hardcoverFailures?: SyncProblem[];
+  hardcoverWaiting?: SyncProblem[];
+  hardcoverConflicts?: SyncProblem[];
+  hardcoverNotFiled?: SyncProblem[];
 }
 
 /** how many entries there are across every kind */
@@ -34,7 +40,11 @@ export function issueCount(issues: RunIssues): number {
     (issues.fichubOlder?.length ?? 0) +
     (issues.repairClashes?.length ?? 0) +
     (issues.skinFailures?.length ?? 0) +
-    (issues.skinsPending?.length ?? 0)
+    (issues.skinsPending?.length ?? 0) +
+    (issues.hardcoverFailures?.length ?? 0) +
+    (issues.hardcoverWaiting?.length ?? 0) +
+    (issues.hardcoverConflicts?.length ?? 0) +
+    (issues.hardcoverNotFiled?.length ?? 0)
   );
 }
 
@@ -66,6 +76,10 @@ export function issuesOf(run: RunHistory): RunIssues {
     repairClashes: run.repairClashes ?? [],
     skinFailures: run.skinFailures ?? [],
     skinsPending: run.skinsPending ?? [],
+    hardcoverFailures: run.hardcover?.failures ?? [],
+    hardcoverWaiting: run.hardcover?.waiting ?? [],
+    hardcoverConflicts: run.hardcover?.ratingConflicts ?? [],
+    hardcoverNotFiled: run.hardcover?.notFiled ?? [],
   };
 }
 
@@ -181,6 +195,13 @@ export function issuesReport(issues: RunIssues, heading = 'Issues from this run'
     'work id, link',
     (issues.skinsPending ?? []).map((id) => [id, workSkinLink(id)].join('\t')),
   );
+  const synced = (title: [string, string], rows: SyncProblem[] | undefined) =>
+    section(plural(rows?.length ?? 0, ...title), 'work id, link, title, reason',
+      (rows ?? []).map((row) => [row.id, `https://archiveofourown.org/works/${row.id}`, clean(row.title), clean(row.error)].join('\t')));
+  synced(['fic that could not be synced with Hardcover', 'fics that could not be synced with Hardcover'], issues.hardcoverFailures);
+  synced(['fic waiting to be added to Hardcover', 'fics waiting to be added to Hardcover'], issues.hardcoverWaiting);
+  synced(['fic with more than one rating tag - no rating sent', 'fics with more than one rating tag - no rating sent'], issues.hardcoverConflicts);
+  synced(["fic page not in Hardcover's Fan Fiction category", "fic pages not in Hardcover's Fan Fiction category"], issues.hardcoverNotFiled);
   return lines.join('\n') + '\n';
 }
 

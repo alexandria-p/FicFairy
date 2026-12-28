@@ -18,6 +18,8 @@ import { Library } from './library';
 import { ProgressBar } from './progress-bar';
 import { VisitLog } from './visit-log';
 import { safeGet, safeSet } from './storage';
+import { SyncRecorder, syncStatus } from './hardcover-history';
+import { LibraryFreshness } from './freshness';
 
 const OPTIONS_KEY = 'ao3.hardcoverOptions';
 
@@ -57,6 +59,7 @@ export class HardcoverDialog {
   private readonly jobs = inject(Jobs);
   private readonly visit = inject(VisitLog);
   private readonly dummyData = inject(DummyData);
+  private readonly freshness = inject(LibraryFreshness);
 
   /** the works ticked on the Works tab, by number; null syncs the whole index */
   readonly workIds = input<string[] | null>(null);
@@ -223,17 +226,26 @@ export class HardcoverDialog {
     this.stage.set('running');
     this.state.busy.set(true);
     const options = { ...this.options(), workIds: this.workIds() };
-    const say = (text: string) => this.lines.update((lines) => [...lines, text]);
-    this.visit.note(`Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : options.scope})`);
+    let record: SyncRecorder | null = null;
     let sync: HardcoverSync | null = null;
+    let api: HardcoverApi | null = null;
+    const say = (text: string) => {
+      this.lines.update((lines) => [...lines, text]);
+      record?.line(text, sync?.summary, api?.sent ?? 0);
+    };
+    this.visit.note(`Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : options.scope})`);
     try {
-      const api = this.api();
+      api = this.api();
       // checked at every sync, not only at sign-in
       const account = await this.session.checkAccount(api);
       if (!account.allowed) {
         this.stage.set('options');
         return;
       }
+      // written down before the first request that changes anything, as a run is - History lists it
+      record = new SyncRecorder(store, account.username, options);
+      this.freshness.takenIn(record.id);
+      await record.begin();
       sync = new HardcoverSync(api, store, account, options, {
         line: say,
         progress: (done, total, label) =>
@@ -243,15 +255,20 @@ export class HardcoverDialog {
       const result = await sync.run(this.library.worksById().values());
       this.result.set(result);
       say(`Done - ${api.sent} requests sent to Hardcover.`);
+      await record.end(syncStatus(result), result, api.sent);
       this.visit.note(`Hardcover: sync ended - ${result.made} added, ${result.updated} updated, ${result.waiting.length} waiting, ${result.failures.length} failed`);
     } catch (error) {
-      if (!(error instanceof HardcoverStopped)) {
-        this.problem.set(`The sync stopped: ${error instanceof Error ? error.message : String(error)}`);
+      const stopped = error instanceof HardcoverStopped;
+      const message = error instanceof Error ? error.message : String(error);
+      if (!stopped) {
+        this.problem.set(`The sync stopped: ${message}`);
         this.visit.note('Hardcover: sync failed');
       }
       if (sync) this.result.set(sync.summary);
+      await record?.end(stopped ? 'stopped' : 'failed', sync?.summary ?? null, api?.sent ?? 0, stopped ? '' : `The sync stopped: ${message}`);
     } finally {
       if (sync?.syncFile) this.state.take([sync.syncFile]);
+      if (record) this.jobs.forgetHistory();
       this.state.busy.set(false);
       this.stage.set('done');
     }

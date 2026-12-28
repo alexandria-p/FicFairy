@@ -28,6 +28,7 @@ import { DummyData } from './dummy-data';
 import { DebugMode } from './debug-mode';
 import { ProgressBar } from './progress-bar';
 import { HISTORY_LIMIT } from './library-store';
+import { isHardcoverRun, syncGoingHere, syncSettings } from './hardcover-history';
 
 
 /**
@@ -96,6 +97,13 @@ export class History {
    *  indexed*, one it brought up to date *Re-indexed* - a run from before they were told apart
    *  lists every entry it wrote as re-indexed */
   protected idGroups(run: RunHistory): { label: string; ids: string[] }[] {
+    if (run.hardcover) {
+      return [
+        { label: 'Added to your Hardcover profile', ids: run.hardcover.added ?? [] },
+        { label: 'Updated on Hardcover', ids: run.hardcover.updated ?? [] },
+        { label: "Newly added to Hardcover's database", ids: run.hardcover.booksMade ?? [] },
+      ];
+    }
     return ficLists(run);
   }
   protected toggleList(key: string, open: boolean): void {
@@ -259,6 +267,8 @@ export class History {
       case 'failed':
         return 'Failed';
       case 'running':
+        // a Hardcover sync is the page's: only the page writing it knows it is going
+        if (isHardcoverRun(run)) return syncGoingHere(run.id) ? 'Running' : 'Running - in another tab, or the page was closed';
         // only the helper can say a run is really going; a record can only say it started
         if (!this.jobs.isThisHelpers(run)) return 'Running on another helper';
         return this.activeRuns().some((active) => active.id === run.id)
@@ -390,6 +400,8 @@ export class History {
       : '';
   }
 
+  protected readonly isHardcoverRun = isHardcoverRun;
+
   protected describeGap(gap: IndexGap): string {
     return describeGap(gap);
   }
@@ -404,6 +416,7 @@ export class History {
   /** the settings worth showing back, as words rather than as a json dump */
   protected settingsOf(run: RunHistory): string[] {
     const options = run.options ?? {};
+    if (isHardcoverRun(run)) return syncSettings(options);
     const said: string[] = [];
     if (options['reindex'] === false) {
       said.push(options['recheck'] ? 'no reindexing - each indexed work looked up on AO3' : 'no reindexing');
@@ -437,6 +450,8 @@ export class History {
    * that helper's. Which ways it can be retried is the helper's to say, in the run window.
    */
   protected canRetry(run: RunHistory): boolean {
+    // a Hardcover sync is started again from its own window, and only sends what changed
+    if (isHardcoverRun(run)) return false;
     if (run.status !== 'running') return true;
     return this.jobs.isThisHelpers(run) && !this.activeRuns().some((active) => active.id === run.id);
   }
