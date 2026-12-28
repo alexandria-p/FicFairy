@@ -649,7 +649,7 @@ export class HardcoverSync {
       }
       this.report.progress(done, order.length, 'Making fic pages on Hardcover');
     }
-    if (this.result.booksMade) say(`${this.result.booksMade} new Hardcover fic pages made.`);
+    if (this.result.booksMade) say(`${this.result.booksMade} ${this.result.booksMade === 1 ? 'fic was' : 'fics were'} newly added to Hardcover's database by FicFairy.`);
     if (this.result.waiting.length) {
       say(
         `Daily limit reached: ${this.result.booksMade} Hardcover fic pages made, ${this.result.waiting.length} could not be made ` +

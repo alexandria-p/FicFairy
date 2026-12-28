@@ -137,9 +137,15 @@
           }
           @if (result(); as r) {
             <ul class="summary">
-              <li>{{ r.made }} added to your Hardcover profile, {{ r.updated }} updated, {{ r.unchanged }} unchanged.</li>
+              <li>
+                {{ r.made }} {{ r.made === 1 ? 'fic' : 'fics' }} added to your Hardcover profile as read, each with a
+                journal entry. {{ r.updated }} updated, {{ r.unchanged }} unchanged.
+              </li>
               @if (r.booksMade) {
-                <li>{{ r.booksMade }} new Hardcover fic {{ r.booksMade === 1 ? 'page' : 'pages' }} made.</li>
+                <li>
+                  {{ r.booksMade }} {{ r.booksMade === 1 ? 'fic was' : 'fics were' }} newly added to Hardcover's database by
+                  FicFairy.
+                </li>
               }
               @if (r.waiting.length) {
                 <li class="waiting">
