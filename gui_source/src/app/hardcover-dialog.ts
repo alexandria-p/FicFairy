@@ -335,7 +335,7 @@ export class HardcoverDialog {
       sync = new HardcoverSync(api, store, account, options, {
         line: say,
         progress: (done, total, label) =>
-          this.progress.set({ percent: total ? Math.round((done / total) * 100) : null, caption: `${label} (${done} of ${total})` }),
+          this.progress.set({ percent: total ? Math.round((done / total) * 100) : null, caption: total ? `${label} (${done} of ${total})` : `${label}...` }),
       });
       this.progress.set({ percent: null, caption: 'Starting...' });
       const result = await sync.run(this.library.worksById().values());

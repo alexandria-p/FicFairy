@@ -10,7 +10,7 @@ import { describeGap, fichubOlderWords, issueCount, issuesOf, issuesReport, repa
 import { Library } from './library';
 
 /** a run's fic lists, worded: new index entries apart from ones brought up to date */
-export function ficLists(run: Pick<RunHistory, 'reindexed' | 'newlyIndexed' | 'downloaded' | 'updated' | 'skinsSaved'>):
+export function ficLists(run: Pick<RunHistory, 'reindexed' | 'newlyIndexed' | 'downloaded' | 'updated' | 'skinsSaved' | 'skinsNone'>):
     { label: string; ids: string[] }[] {
   const newly = new Set(run.newlyIndexed ?? []);
   return [
@@ -20,6 +20,7 @@ export function ficLists(run: Pick<RunHistory, 'reindexed' | 'newlyIndexed' | 'd
     { label: 'Updated', ids: run.updated ?? [] },
     // a work's author's skin, saved beside the works as css
     { label: 'Work skins saved', ids: run.skinsSaved ?? [] },
+    { label: 'Found to have no work skin', ids: run.skinsNone ?? [] },
   ];
 }
 import { StorageChoice } from './storage-choice';
@@ -29,6 +30,7 @@ import { DebugMode } from './debug-mode';
 import { ProgressBar } from './progress-bar';
 import { HISTORY_LIMIT } from './library-store';
 import { isHardcoverRun, syncGoingHere, syncSettings } from './hardcover-history';
+import type { SyncProblem } from './hardcover-sync';
 
 
 /**
@@ -96,9 +98,17 @@ export class History {
   /** a run's fic lists, folded under History's entry: an index entry the run made is *Newly
    *  indexed*, one it brought up to date *Re-indexed* - a run from before they were told apart
    *  lists every entry it wrote as re-indexed */
-  protected idGroups(run: RunHistory): { label: string; ids: string[] }[] {
+  protected idGroups(run: RunHistory): { label: string; ids: string[]; why?: Map<string, string> }[] {
     if (run.hardcover) {
+      // what could not go to Hardcover, each with why - the daily limit, not asked to add, or a refusal
+      const problems = (list: SyncProblem[] | undefined) => ({
+        ids: (list ?? []).map((p) => p.id),
+        why: new Map((list ?? []).map((p) => [p.id, `${p.title ? `${p.title} - ` : ''}${p.error}`])),
+      });
       return [
+        { label: 'Unable to add to Hardcover', ...problems([...(run.hardcover.waiting ?? []), ...(run.hardcover.failures ?? [])]) },
+        { label: 'Added, but not filed as Fan Fiction', ...problems(run.hardcover.notFiled) },
+        { label: 'Rating not sent (more than one rating tag)', ...problems(run.hardcover.ratingConflicts) },
         { label: 'Added to your Hardcover profile', ids: run.hardcover.added ?? [] },
         { label: 'Updated on Hardcover', ids: run.hardcover.updated ?? [] },
         { label: "Newly added to Hardcover's database", ids: run.hardcover.booksMade ?? [] },
@@ -109,6 +119,10 @@ export class History {
       ];
     }
     return ficLists(run);
+  }
+  /** how many fics a sync could not put on Hardcover - for the summary line */
+  protected unableCount(run: RunHistory): number {
+    return (run.hardcover?.waiting?.length ?? 0) + (run.hardcover?.failures?.length ?? 0);
   }
   protected toggleList(key: string, open: boolean): void {
     this.openLists.update((now) => {

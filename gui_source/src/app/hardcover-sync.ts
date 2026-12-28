@@ -788,6 +788,11 @@ export class HardcoverSync {
   ) {
     // every request Hardcover refused, in the sync's log with its status and what Hardcover said
     api.onFailure = (line) => this.report.line(line);
+    // Hardcover asking us to slow down can hold a sync a minute or more: said, so it never looks stuck
+    api.onWaiting = (seconds) => {
+      this.report.line(`Hardcover asked FicFairy to slow down - waiting ${seconds} seconds before carrying on.`);
+      this.stage(`Waiting ${seconds} seconds - Hardcover asked FicFairy to slow down`);
+    };
     this.result = {
       at: new Date(now()).toISOString(),
       finished: false,
@@ -817,12 +822,18 @@ export class HardcoverSync {
   }
 
   /** the file as this sync left it */
+  /** a step with no count to show yet - the bar moves to it at once, so a slow request never looks stuck */
+  private stage(label: string): void {
+    this.report.progress(0, 0, label);
+  }
+
   get syncFile(): SyncFile | null {
     return this.file ?? null;
   }
 
   async run(index: Iterable<Bookmark>): Promise<SyncResult> {
     const say = (text: string) => this.report.line(text);
+    this.stage('Reading what was synced before');
     this.file = readSyncFile(await this.store.read(syncFilePath(this.account.id)), this.account);
     this.file.account = { id: this.account.id, username: this.account.username };
     try {
@@ -844,6 +855,7 @@ export class HardcoverSync {
       let candidates = works;
       if (this.options.onlyNew && works.length) {
         found = await this.findBooks(works);
+        this.stage('Checking which fics are already on your Hardcover');
         const there = await this.onProfile([...new Set([...found.values()].map((b) => b.id))]);
         candidates = works.filter((w) => !(found!.has(w.id!) && there.has(found!.get(w.id!)!.id)));
         this.result.skippedIds = works.filter((w) => !candidates.includes(w)).map((w) => w.id!);
@@ -896,6 +908,7 @@ export class HardcoverSync {
    */
   private async fillSlugs(): Promise<void> {
     const missing = Object.values(this.file.works).filter((w) => w.book_id && !w.slug);
+    if (missing.length) this.stage('Finding the Hardcover page of each fic');
     for (const group of chunks(missing, LOOKUP_CHUNK)) {
       const data = await this.api.query<{ books: { id: number; slug: string | null }[] }>(
         'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id slug } }',
@@ -919,6 +932,7 @@ export class HardcoverSync {
     if (!unknown.length) return books;
     this.report.line(`Looking for ${unknown.length} fics on Hardcover...`);
     let done = 0;
+    this.report.progress(0, unknown.length, 'Looking for fics on Hardcover');
     for (const group of chunks(unknown, LOOKUP_CHUNK)) {
       const titles = [...new Set(group.map((w) => w.title))];
       type Row = { id: number; slug: string; title: string; contributions: { author: { name: string } | null }[] };
@@ -966,6 +980,7 @@ export class HardcoverSync {
       say(`${missing.length} fics are not on Hardcover, and adding them to Hardcover's database was not asked for.`);
       return;
     }
+    this.stage('Checking how many fics can be added to Hardcover today');
     let left = await this.allowance();
     const order = creationOrder(missing, this.options);
     let done = 0;
@@ -975,6 +990,7 @@ export class HardcoverSync {
         this.result.waiting.push({ id: work.id!, title: work.title, error: 'daily limit reached' });
         continue;
       }
+      this.report.progress(done - 1, order.length, `Adding fics to Hardcover's database - ${work.title}`);
       // the search catches what the exact lookup could not - a title written a little differently
       const searched = await this.search(work);
       if (searched) {
@@ -1204,7 +1220,10 @@ export class HardcoverSync {
     const batch = new Batch(this.api);
     let described = 0;
     let filed = 0;
+    let checked = 0;
     for (const group of chunks(targets, LOOKUP_CHUNK)) {
+      this.report.progress(checked, targets.length, 'Checking fics already on Hardcover');
+      checked += group.length;
       const ids = [...new Set(group.map((w) => this.file.works[w.id!].book_id))];
       const data = await this.api.query<{ books: Row[] }>(
         'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id title description book_category_id contributions { author { id name } } book_series { id } } }',
@@ -1283,6 +1302,7 @@ export class HardcoverSync {
     const batch = new Batch(this.api);
     let done = 0;
     for (const group of chunks(works, LOOKUP_CHUNK)) {
+      this.report.progress(done, works.length, 'Syncing profile entries - reading what is on your Hardcover profile');
       const ids = group.map((w) => books.get(w.id!)!.id);
       const entries = await this.userBooks(ids);
       // asked to leave the tags of fics already on the profile: which those are, before this sync writes anything
@@ -1301,10 +1321,10 @@ export class HardcoverSync {
           journal: there && keepsJournalTags(this.options),
           book: there && keepsBookTags(this.options),
         });
+        done++;
+        this.report.progress(done, works.length, 'Syncing profile entries');
       }
       await batch.flush();
-      done += group.length;
-      this.report.progress(done, works.length, 'Syncing profile entries');
       await this.save();
     }
   }

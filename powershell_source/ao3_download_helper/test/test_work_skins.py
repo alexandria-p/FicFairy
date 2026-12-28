@@ -361,6 +361,9 @@ def test_the_skins_saved_are_kept_with_the_run_in_order_and_none_are_left_out(tm
     record.data = {}
     record.collect(ao3)
     assert record.data['skinsSaved'] == ['41822007']
+    # the work found to have none is kept apart, for History's own list
+    assert ao3.skins_none == ['7']
+    assert record.data['skinsNone'] == ['7']
 
 
 def test_skins_still_waiting_are_reported_and_kept_with_the_run():

@@ -101,6 +101,7 @@ class FakeHardcover {
   tagCategories: { category: string; slug: string }[] = [];
   /** set by the sync, as on the real api */
   onFailure: ((line: string) => void) | null = null;
+  onWaiting: ((seconds: number) => void) | null = null;
 
   private answer(query: string, variables: Record<string, unknown>): unknown {
     if (query.includes('tag_categories')) return { tag_categories: this.tagCategories };
@@ -195,13 +196,19 @@ class FakeHardcover {
   }
 }
 
-function sync(fake: FakeHardcover, store: MemoryStore, options: Partial<SyncOptions> = {}, lines: string[] = []) {
+function sync(
+  fake: FakeHardcover,
+  store: MemoryStore,
+  options: Partial<SyncOptions> = {},
+  lines: string[] = [],
+  steps: [number, number, string][] = [],
+) {
   return new HardcoverSync(
     fake as unknown as HardcoverApi,
     store,
     ACCOUNT,
     { ...DEFAULT_SYNC_OPTIONS, ...options },
-    { line: (text) => lines.push(text), progress: () => {} },
+    { line: (text) => lines.push(text), progress: (done, total, label) => steps.push([done, total, label]) },
     () => NOW,
   );
 }
@@ -584,6 +591,22 @@ describe('Hardcover sync', () => {
     expect(fake.requests.slice(before).some((r) => r.query.includes('book_series'))).toBe(false);
     await sync(fake, store, { bookWarnings: false }).run([inSeries('1', { bookmark_notes: 'Changed my mind.' }), inSeries('2')]);
     expect(fake.requests.slice(before).some((r) => r.query.includes('book_series'))).toBe(true);
+  });
+
+  it('moves the bar for every fic and names every step, and says when Hardcover asks it to wait', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [1, 2, 3].map((n) => ({ id: n, slug: `fic-${n}`, title: `Fic ${n}`, authors: [`author${n}`] }));
+    const lines: string[] = [];
+    const steps: [number, number, string][] = [];
+    const sync1 = sync(fake, new MemoryStore(), {}, lines, steps);
+    await sync1.run([work('1'), work('2'), work('3')]);
+    const profile = steps.filter(([, , label]) => label === 'Syncing profile entries').map(([done]) => done);
+    expect(profile).toEqual([1, 2, 3]);
+    expect(steps.some(([, total, label]) => total === 0 && label === 'Reading what was synced before')).toBe(true);
+    expect(steps.some(([, , label]) => label.startsWith('Syncing profile entries - reading'))).toBe(true);
+    fake.onWaiting!(12);
+    expect(lines.at(-1)).toBe('Hardcover asked FicFairy to slow down - waiting 12 seconds before carrying on.');
+    expect(steps.at(-1)).toEqual([0, 0, 'Waiting 12 seconds - Hardcover asked FicFairy to slow down']);
   });
 
   it('makes a finished fic\'s book released on its last AO3 update, and an unfinished one with no date', async () => {

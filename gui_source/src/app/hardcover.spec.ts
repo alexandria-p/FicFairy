@@ -205,8 +205,12 @@ describe('the Hardcover API', () => {
       return json({ data: { ok: true } }, 200, { 'x-ratelimit-daily-remaining': '4321' });
     });
     const api = new HardcoverApi(tokens, browser);
+    const waits: number[] = [];
+    api.onWaiting = (seconds) => waits.push(seconds);
     expect(await api.query<{ ok: boolean }>('query { ok }')).toEqual({ ok: true });
     expect(browser.waited).toBeGreaterThanOrEqual(7000);
+    // said, so a sync held up by it never looks stuck
+    expect(waits).toEqual([7]);
     expect(api.dailyRemaining).toBe(4321);
   });
 

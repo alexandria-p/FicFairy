@@ -409,6 +409,8 @@ export interface RunHistory {
   skinsPending?: string[];
   /** works whose work skin the run saved as css */
   skinsSaved?: string[];
+  /** works the run found to have no work skin - absent on a record from before */
+  skinsNone?: string[];
   /** older copies marked for removal, and what became of each - absent on older runs */
   removals?: RunRemoval[];
   error: string;

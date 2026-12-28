@@ -427,6 +427,8 @@ export class HardcoverApi {
    * sync's log holds them; set by the sync
    */
   onFailure: ((line: string) => void) | null = null;
+  /** told when Hardcover asks for a wait (a 429) and for how long, so the sync can say so */
+  onWaiting: ((seconds: number) => void) | null = null;
 
   constructor(
     private readonly session: Pick<HardcoverSession, 'token' | 'forgetAccessToken'>,
@@ -463,7 +465,9 @@ export class HardcoverApi {
       }
       if (response.status === 429) {
         const after = Number(response.headers.get('retry-after'));
-        await this.browser.wait((Number.isFinite(after) && after > 0 ? after : 30) * 1000);
+        const seconds = Number.isFinite(after) && after > 0 ? after : 30;
+        this.onWaiting?.(seconds);
+        await this.browser.wait(seconds * 1000);
         this.tokens = 0;
         this.filledAt = this.browser.now();
         continue;

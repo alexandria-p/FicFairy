@@ -364,6 +364,9 @@ class Ao3:
         # the works whose skin this run saved as css, in the order saved - the run record's
         # `skinsSaved`, which History lists (a work found to have none is not in it)
         self.skins_found: list[str] = []
+        # the works found to have no work skin (a `.none` saved), in order - the record's
+        # `skinsNone`, which History lists apart from the skins saved
+        self.skins_none: list[str] = []
         # works whose page would not read for their skin this run
         self.skins_unread: set[str] = set()
         # the debug panel's Skip this step, asked at each page of a listing walk - set by the run
@@ -975,7 +978,7 @@ class Ao3:
             self.note_skin_failure(work, strings.SKIN_FAILED_NOT_SAVED.format(e))
             return False
         self.skins_saved.add(work)
-        if css: self.skins_found.append(work)
+        (self.skins_found if css else self.skins_none).append(work)
         return True
 
     def take_skin(self, work: str, filetype: str) -> None:
