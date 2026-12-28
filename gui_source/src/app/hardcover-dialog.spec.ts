@@ -330,6 +330,24 @@ describe('the Sync with Hardcover window', () => {
     expect('ficTags' in saved).toBe(false);
   });
 
+  it("hides Don't add new tags on both pages while only fics not yet on Hardcover are added, and says nothing under the bookmark tags box", async () => {
+    const w = await open();
+    w.el.querySelector<HTMLInputElement>('input[name=onlyNew][value=new]')!.click();
+    w.fixture.detectChanges();
+    const next = () => {
+      w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
+      w.fixture.detectChanges();
+    };
+    next();
+    expect(w.el.textContent).toContain('Step 2 of 5');
+    expect(w.el.querySelector('input[name=keepBookTags]')).toBeNull();
+    expect(w.el.textContent).not.toContain('Your own tags from the AO3 bookmark');
+    next();
+    expect(w.el.textContent).toContain('Step 3 of 5');
+    expect(w.el.querySelector('input[name=keepJournalTags]')).toBeNull();
+    expect(w.el.textContent).not.toContain('Your own tags from the AO3 bookmark');
+  });
+
   it('offers no Sync selected fics for the whole index', async () => {
     const w = await open();
     expect(w.radio('selected')).toBeNull();

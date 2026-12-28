@@ -169,7 +169,6 @@
                 <input type="checkbox" name="bookBookmarkTags" [checked]="options().bookBookmarkTags" (change)="set('bookBookmarkTags', $any($event.target).checked)" />
                 Add your bookmark tags (if any)
               </label>
-              <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>. Rating tags and <code>rec</code> are left out. They go up marked as spoilers.</p>
               <label class="with-box">
                 <input type="checkbox" name="useBookTags" [checked]="options().useBookTags" (change)="set('useBookTags', $any($event.target).checked)" />
                 Add custom tags for every fic that is created/updated in this sync
@@ -264,7 +263,6 @@
                     <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
                     Add your bookmark tags (if any)
                   </label>
-                  <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>. Rating tags are left out. They go up marked as spoilers.</p>
                   <label class="with-box">
                     <input type="checkbox" name="useEntryTag" [checked]="options().useEntryTag" (change)="set('useEntryTag', $any($event.target).checked)" />
                     Add custom tags for every fic that is created/updated in this sync

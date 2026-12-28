@@ -359,7 +359,9 @@ fieldset label.held-choice {
 }
 
 
-/* set apart from the tag boxes above it */
+/* a divider sets it apart from the tag boxes above it */
 fieldset label.keep-tags {
-  margin-top: 22px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
