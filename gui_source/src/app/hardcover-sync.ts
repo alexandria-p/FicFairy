@@ -95,12 +95,12 @@ export interface SyncOptions {
   journal: boolean;
   /** the bookmark comment as the journal entry's text - on to begin with */
   journalComment: boolean;
+  /** the fic's own AO3 tags on its journal entry too - off to begin with */
+  journalFicTags: boolean;
   /**
-   * a journal entry for every fic, even one with nothing to put in it; otherwise only a fic with a
-   * comment to write, or bookmark tags to copy that are not a rating or rec, gets one
+   * tags of the reader's own, typed comma separated, on every journal entry this sync makes or
+   * updates - off to begin with. Kept under its old name, from when it was one tag
    */
-  emptyJournal: boolean;
-  /** one tag on every journal note this sync writes, and its text - off to begin with */
   useEntryTag: boolean;
   entryTag: string;
   /** the status every fic in the sync is set to in the library - Read to begin with */
@@ -112,6 +112,11 @@ export interface SyncOptions {
    * its Hardcover book (Genres, Moods & Tags > Tags); off to begin with, as book tags are public
    */
   ficTags: boolean;
+  /** the reader's bookmark tags on the book too, rating tags and rec aside - off to begin with */
+  bookBookmarkTags: boolean;
+  /** tags of the reader's own, typed comma separated, on every book this sync tags - off to begin with */
+  useBookTags: boolean;
+  bookCustomTags: string;
   create: boolean;
   createOrder: CreateOrder;
   entryPrivacy: Privacy;
@@ -133,13 +138,16 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   skipFandoms: [],
   journal: true,
   journalComment: true,
-  emptyJournal: false,
+  journalFicTags: false,
   useEntryTag: false,
-  entryTag: 'fic',
+  entryTag: '',
   rate: true,
   status: STATUS_READ,
   bookmarkTags: false,
   ficTags: false,
+  bookBookmarkTags: false,
+  useBookTags: false,
+  bookCustomTags: '',
   create: true,
   createOrder: 'recs-rated-newest',
   entryPrivacy: 3,
@@ -392,16 +400,21 @@ export function ficTagsOf(work: Bookmark): string[] {
   return all.map((tag) => tag.trim()).filter((tag) => tag && !seen.has(norm(tag)) && !!seen.add(norm(tag)));
 }
 
+/** tags typed comma separated, each once */
+export function typedTags(text: string): string[] {
+  return sameOnce((text ?? '').split(','));
+}
+
 export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   const rated = options.rate ? ratingFromTags(work.bookmark_tags ?? []) : null;
-  const own = options.useEntryTag ? options.entryTag.trim() : '';
-  const tags = [...(own ? [own] : []), ...(work.fandoms ?? [])];
-  if (work.bookmark_rec) tags.push('rec');
-  // the reader's own tags to copy: a rating and rec are said elsewhere, so they count for nothing
-  const ownTags = options.bookmarkTags
-    ? (work.bookmark_tags ?? []).filter((t) => !isRatingTag(t) && t.trim() && t.trim().toLowerCase() !== 'rec')
-    : [];
-  tags.push(...ownTags);
+  // the reader's own bookmark tags: a rating and rec are said elsewhere, so they are never copied
+  const bookmarked = (work.bookmark_tags ?? []).filter((t) => !isRatingTag(t) && t.trim() && t.trim().toLowerCase() !== 'rec');
+  const fic = ficTagsOf(work);
+  // what the reader chose to put on a journal entry - any of it makes the fic one
+  const custom = options.useEntryTag ? typedTags(options.entryTag) : [];
+  const chosen = [...(options.journalFicTags ? fic : []), ...(options.bookmarkTags ? bookmarked : [])];
+  // fandoms and rec go on every entry made, but never make one on their own
+  const tags = [...custom, ...(work.fandoms ?? []), ...(work.bookmark_rec ? ['rec'] : []), ...chosen];
   const lists: string[] = [];
   if (options.useMainList && options.mainList.trim()) lists.push(options.mainList.trim());
   if (options.fandomLists) {
@@ -409,20 +422,24 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
     lists.push(...(work.fandoms ?? []).filter((fandom) => !skipped.has(norm(fandom))));
   }
   if (work.bookmark_rec && options.useRecList && options.recList.trim()) lists.push(options.recList.trim());
-  // the comment is the journal entry's text - the summary already went up with the fic's book -
-  // and/or the library entry's private notes, as asked
+  // the comment is the journal entry's text - the summary already went up with the fic's book
   const comment = plainText(work.bookmark_notes ?? '');
   const text = options.journalComment ? comment : '';
-  // a journal entry only for a fic with something of the reader's to put in it, unless asked for always
-  const journal = options.journal && (options.emptyJournal || !!text.trim() || ownTags.length > 0);
+  // a journal entry only for a fic with something chosen to put in it
+  const journal = options.journal && (!!text.trim() || chosen.length > 0 || custom.length > 0);
+  const onBook = [
+    ...(options.ficTags ? fic : []),
+    ...(options.bookBookmarkTags ? bookmarked : []),
+    ...(options.useBookTags ? typedTags(options.bookCustomTags) : []),
+  ];
   return {
     rating: typeof rated === 'number' ? rated : null,
     ratingConflict: rated === 'conflict',
     entry: journal ? text : null,
     tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
     lists: [...new Set(lists)],
-    // the book's tags: the fic's own, and the reader's bookmark tags too when those are copied
-    bookTags: options.ficTags ? sameOnce([...ficTagsOf(work), ...(options.journal ? ownTags : [])]) : null,
+    // the book's tags, as chosen on the Library entries page; null when none of them is asked for
+    bookTags: options.ficTags || options.bookBookmarkTags || options.useBookTags ? sameOnce(onBook) : null,
   };
 }
 
@@ -483,27 +500,6 @@ export function fandomsAmong(works: Bookmark[]): { name: string; count: number }
       counts.set(norm(name), entry);
     }
   return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-}
-
-/** each list a sync would add fics to, with how many - from the very payloads the sync sends */
-export function listsPlanned(works: Bookmark[], options: SyncOptions): { name: string; count: number }[] {
-  const counts = new Map<string, { name: string; count: number }>();
-  for (const work of works)
-    for (const name of payloadFor(work, options).lists) {
-      const entry = counts.get(norm(name)) ?? { name, count: 0 };
-      entry.count += 1;
-      counts.set(norm(name), entry);
-    }
-  return [...counts.values()];
-}
-
-/** the names of the lists on this account's profile, as the sync matches them (`sameListName`) */
-export async function listNamesOn(api: HardcoverApi, accountId: number): Promise<string[]> {
-  const data = await api.query<{ lists: { name: string }[] }>(
-    'query ($me: Int!) { lists(where: {user_id: {_eq: $me}}, limit: 1000) { name } }',
-    { me: accountId },
-  );
-  return (data.lists ?? []).map((l) => l.name);
 }
 
 /** whether two list names are the one list to the sync - case and spacing aside */

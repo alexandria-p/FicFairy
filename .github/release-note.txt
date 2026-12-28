@@ -1,2 +1,2 @@
 no-post
-Sync with Hardcover: choose the status every synced fic gets, add a fic's own AO3 tags to its book, choose which fandoms get a list, add only fics not yet on your Hardcover, or leave the tags of fics already there as they are.
+Sync with Hardcover: choose the status every synced fic gets, choose which fandoms get a list, add only fics not yet on your Hardcover, and choose the tags for books and journal entries - the fic's AO3 tags, your bookmark tags and custom tags of your own.

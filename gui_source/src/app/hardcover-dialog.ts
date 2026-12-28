@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { HardcoverApi, HardcoverBrowser, HardcoverSession, HardcoverStopped, MEMBERSHIP_URL } from './hardcover';
 import { HardcoverState } from './hardcover-state';
 import {
@@ -13,9 +13,8 @@ import {
   SyncOptions,
   SyncResult,
   fandomsAmong,
-  listNamesOn,
-  listsPlanned,
   sameListName,
+  typedTags,
   worksToSync,
 } from './hardcover-sync';
 import { DummyData } from './dummy-data';
@@ -108,30 +107,36 @@ export class HardcoverDialog {
       `Each is marked ${this.statusLabel()} in your library, visible to ${seen(o.entryPrivacy)}.`,
       o.rate ? 'Rated from your bookmark rating tags.' : 'No rating is sent.',
     ];
+    const custom = (on: boolean, text: string) => (on ? typedTags(text) : []);
     if (o.journal) {
-      const content = [o.journalComment ? 'your bookmark comment' : '', o.bookmarkTags ? 'your bookmark tags' : '']
-        .filter(Boolean)
-        .join(' and ');
-      if (o.emptyJournal) {
-        lines.push(`A journal entry for every fic${content ? `, holding ${content}` : ''}, tagged with its fandoms and rec, visible to ${seen(o.journalPrivacy)}.`);
-      } else if (content) {
+      const entryCustom = custom(o.useEntryTag, o.entryTag);
+      const content = [
+        o.journalComment ? 'your bookmark comment' : '',
+        o.journalFicTags ? "the fic's own AO3 tags" : '',
+        o.bookmarkTags ? 'your bookmark tags' : '',
+      ].filter(Boolean);
+      if (entryCustom.length) {
         lines.push(
-          `A journal entry for each fic with ${content.replace(' and ', ' or ')} to add, tagged with its fandoms and rec, visible to ${seen(o.journalPrivacy)}. Fics with ${content.includes(' and ') ? 'neither' : 'none'} get no entry.`,
+          `A journal entry for every fic${content.length ? `, holding ${content.join(', ')}` : ''}, tagged with ${entryCustom.map((t) => `"${t}"`).join(', ')}, its fandoms and rec, visible to ${seen(o.journalPrivacy)}.`,
+        );
+      } else if (content.length) {
+        lines.push(
+          `A journal entry for each fic with ${content.join(' or ')} to add, tagged with its fandoms and rec, visible to ${seen(o.journalPrivacy)}. Fics with none of that get no entry.`,
         );
       } else {
         lines.push('No journal entries - nothing is chosen to put in one.');
       }
-      if ((o.emptyJournal || content) && o.useEntryTag && o.entryTag.trim())
-        lines.push(`Every journal entry is also tagged "${o.entryTag.trim()}".`);
     } else {
       lines.push('No journal entries.');
     }
+    const onBook = [
+      o.ficTags ? "the fic's own AO3 tags" : '',
+      o.bookBookmarkTags ? 'your bookmark tags' : '',
+      ...custom(o.useBookTags, o.bookCustomTags).map((t) => `"${t}"`),
+    ].filter(Boolean);
+    if (onBook.length) lines.push(`Each fic's book on Hardcover gets ${onBook.join(', ')} as Tags, which everyone can see.`);
     if (!o.onlyNew && o.tagExisting === false)
       lines.push('Fics already in your Hardcover profile keep their tags as they are: no new tags are added to them.');
-    if (o.ficTags)
-      lines.push(
-        `Each fic's own AO3 tags${o.journal && o.bookmarkTags ? ' and your bookmark tags' : ''} are added to its book's Tags on Hardcover, which everyone can see.`,
-      );
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
       o.useRecList && o.recList.trim() ? `any recs added to "${o.recList.trim()}" list on Hardcover` : '',
@@ -174,23 +179,6 @@ export class HardcoverDialog {
     return fandomsAmong(this.coveredWorks()).map((f) => ({ ...f, ticked: !skipped.some((s) => sameListName(s, f.name)) }));
   });
   protected readonly fandomsTicked = computed(() => this.fandoms().filter((f) => f.ticked).length);
-  /** the names of the lists already on the Hardcover profile; null until asked, 'failed' when it could not be */
-  protected readonly existingLists = signal<string[] | null | 'failed'>(null);
-  /** each list the sync would add fics to, and whether it is new or already there */
-  protected readonly listPlan = computed(() => {
-    const existing = this.existingLists();
-    return listsPlanned(this.coveredWorks(), this.options())
-      .map((list) => ({
-        ...list,
-        state: Array.isArray(existing)
-          ? existing.some((name) => sameListName(name, list.name))
-            ? ('updated' as const)
-            : ('new' as const)
-          : ('unknown' as const),
-      }))
-      .sort((a, b) => (a.state === b.state ? 0 : a.state === 'new' ? -1 : 1) || b.count - a.count || a.name.localeCompare(b.name));
-  });
-  protected readonly listsNew = computed(() => this.listPlan().filter((l) => l.state === 'new').length);
   /** the creation order matters only when more than a day's worth of fic pages could be wanted */
   protected readonly asksOrder = computed(() => this.options().create && (!this.workIds() || this.ticked() > DAILY_NEW_BOOKS));
   protected readonly runGoing = computed(() => this.jobs.activeRuns().length > 0);
@@ -210,11 +198,6 @@ export class HardcoverDialog {
   constructor() {
     // a membership can end: checked again whenever the window opens signed in
     if (this.session.status() === 'signed-in') void this.check();
-    // the review says which lists are new: Hardcover is asked once, on reaching the lists, and only
-    // when the sync would add fics to any
-    effect(() => {
-      if (this.page() >= 4 && this.listPlan().length && this.existingLists() === null) untracked(() => void this.readLists());
-    });
   }
 
   protected next(): void {
@@ -222,21 +205,6 @@ export class HardcoverDialog {
     else void this.start();
   }
 
-  /** the profile's list names - a seam the specs replace, so nothing reaches Hardcover */
-  readListNames = (accountId: number): Promise<string[]> => listNamesOn(this.api(), accountId);
-  private readingLists = false;
-  private async readLists(): Promise<void> {
-    const account = this.session.account();
-    if (this.readingLists || this.existingLists() !== null || !account?.allowed) return;
-    this.readingLists = true;
-    try {
-      this.existingLists.set(await this.readListNames(account.id));
-    } catch {
-      this.existingLists.set('failed');
-    } finally {
-      this.readingLists = false;
-    }
-  }
 
   /** a fandom ticked or unticked for a list of its own - remembered for next time */
   protected tickFandom(name: string, ticked: boolean): void {

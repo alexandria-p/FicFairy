@@ -244,28 +244,40 @@ describe('Hardcover sync', () => {
     expect('notes' in payloadFor(loved, DEFAULT_SYNC_OPTIONS)).toBe(false);
   });
 
-  it('makes a journal entry only for a fic with a comment or tags of its own, unless asked for always', () => {
+  it('makes a journal entry only for a fic with something chosen to put in it', () => {
     const options = { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true };
-    // fandoms, rec, a rating and the same-on-every-entry tag are not the reader's own to log
+    // fandoms, rec and a rating never make an entry on their own
     const bare = work('1', { bookmark_rec: true, bookmark_tags: ['4 stars', 'rec'] });
-    expect(payloadFor(bare, { ...options, useEntryTag: true }).entry).toBeNull();
-    expect(payloadFor(bare, { ...options, emptyJournal: true }).entry).toBe('');
+    expect(payloadFor(bare, options).entry).toBeNull();
     expect(payloadFor(work('1', { bookmark_notes: 'yes' }), options).entry).toBe('yes');
     expect(payloadFor(work('1', { bookmark_tags: ['comfort'] }), options).entry).toBe('');
     // tags not being copied count for nothing
     expect(payloadFor(work('1', { bookmark_tags: ['comfort'] }), DEFAULT_SYNC_OPTIONS).entry).toBeNull();
     // nor does a comment not being written into it
     expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journalComment: false }).entry).toBeNull();
-    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journalComment: false, emptyJournal: true }).entry).toBe('');
+    // the fic's own AO3 tags, when chosen, make one
+    expect(payloadFor(bare, { ...options, journalFicTags: true }).entry).toBe('');
+    // and so do custom tags, on every fic
+    expect(payloadFor(bare, { ...options, useEntryTag: true, entryTag: 'fanfic' }).entry).toBe('');
+    expect(payloadFor(bare, { ...options, useEntryTag: true, entryTag: ' , ' }).entry).toBeNull();
     // and none at all when no journal entries are asked for
-    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journal: false, emptyJournal: true }).entry).toBeNull();
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journal: false, useEntryTag: true, entryTag: 'x' }).entry).toBeNull();
   });
 
-  it('puts a tag of the reader\'s own on every journal note only when asked', () => {
-    expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).tags).not.toContain('fic');
-    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true }).tags).toEqual(['fic', 'Heated Rivalry']);
-    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: ' from FicFairy ' }).tags[0]).toBe('from FicFairy');
+  it("puts the reader's custom tags, typed comma separated, on every journal entry only when asked", () => {
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, entryTag: 'fic' }).tags).not.toContain('fic');
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: 'fic' }).tags).toEqual(['fic', 'Heated Rivalry']);
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: ' from FicFairy , ao3,,AO3 ' }).tags).toEqual([
+      'from FicFairy',
+      'ao3',
+      'Heated Rivalry',
+    ]);
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: ' ' }).tags).toEqual(['Heated Rivalry']);
+  });
+
+  it("puts the fic's own AO3 tags on its journal entry only when asked", () => {
+    expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).tags).toEqual(['Heated Rivalry']);
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalFicTags: true }).tags).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
   });
 
   it('leaves the bookmark tags out unless asked, and each fandom gets a list when asked', () => {
@@ -506,10 +518,10 @@ describe('Hardcover sync', () => {
     expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
   });
 
-  it("gives the book the bookmark tags too when both are copied - never a rating or rec, and each once", () => {
+  it("gives the book the fic's own tags, the bookmark tags and custom tags, each as chosen - never a rating or rec, each once", () => {
     const fic = work('1', { bookmark_rec: true, bookmark_tags: ['comfort', '4 stars', 'rec', 'fluff'] });
-    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, ficTags: true }).bookTags).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
-    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, ficTags: true, bookmarkTags: true }).bookTags).toEqual([
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, ficTags: true, bookmarkTags: true }).bookTags).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, ficTags: true, bookBookmarkTags: true }).bookTags).toEqual([
       'Heated Rivalry',
       'A/B',
       'A',
@@ -517,6 +529,9 @@ describe('Hardcover sync', () => {
       'Fluff',
       'comfort',
     ]);
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookBookmarkTags: true }).bookTags).toEqual(['comfort', 'fluff']);
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, useBookTags: true, bookCustomTags: 'fanfic, comfort' }).bookTags).toEqual(['fanfic', 'comfort']);
+    // the journal's bookmark tags box says nothing about the book
     expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true }).bookTags).toBeNull();
   });
 
@@ -566,7 +581,7 @@ describe('Hardcover sync', () => {
     fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
     fake.journaled = [2];
     const fic = (id: string) => work(id, { bookmark_notes: 'yes', bookmark_tags: ['comfort'] });
-    await sync(fake, new MemoryStore(), { tagExisting: false, ficTags: true, bookmarkTags: true }).run([fic('1'), fic('2'), fic('3')]);
+    await sync(fake, new MemoryStore(), { tagExisting: false, ficTags: true, bookBookmarkTags: true, bookmarkTags: true }).run([fic('1'), fic('2'), fic('3')]);
     const notes = fake.mutations.flatMap((q) => q.split(/m\d+: /)).filter((q) => q.includes('insert_reading_journal'));
     expect(notes).toHaveLength(3);
     expect(notes.find((q) => q.includes('book_id: 1,'))).toContain('tags: []');
@@ -584,7 +599,7 @@ describe('Hardcover sync', () => {
     fake.taggings = [{ taggable_id: 1, spoiler: false, tag: { tag: 'Heated Rivalry', tag_category: { category: 'Tag' } } }];
     const store = new MemoryStore();
     const fic = (id: string) => work(id, { bookmark_notes: 'yes', bookmark_tags: ['comfort'] });
-    const options = { ficTags: true, bookmarkTags: true };
+    const options = { ficTags: true, bookBookmarkTags: true, bookmarkTags: true };
     await sync(fake, store, { ...options, tagExisting: false }).run([fic('1'), fic('2')]);
     // held again: nothing to send while the setting stays
     fake.userBooks.push({ id: 51, book_id: 2, status_id: 3, rating: null, privacy_setting_id: 3 });

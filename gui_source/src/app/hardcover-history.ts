@@ -103,14 +103,21 @@ export function syncSettings(options: Record<string, unknown>): string[] {
   if (options['journal'] !== false) {
     const parts = [
       options['journalComment'] !== false ? 'the comment' : '',
+      options['journalFicTags'] ? 'AO3 tags' : '',
       options['bookmarkTags'] ? 'bookmark tags' : '',
-      options['useEntryTag'] ? `tag "${options['entryTag']}"` : '',
+      options['useEntryTag'] && String(options['entryTag'] ?? '').trim() ? `tags "${options['entryTag']}"` : '',
     ].filter(Boolean);
     said.push(`journal entries${parts.length ? ` with ${parts.join(', ')}` : ''}${options['emptyJournal'] ? ', even empty ones' : ''}`);
     said.push(`journal entries visible to ${PRIVACY_WORDS[Number(options['journalPrivacy'] ?? 3)] ?? 'you only'}`);
   } else {
     said.push('no journal entries');
   }
+  const onBook = [
+    options['ficTags'] ? 'AO3 tags' : '',
+    options['bookBookmarkTags'] ? 'bookmark tags' : '',
+    options['useBookTags'] && String(options['bookCustomTags'] ?? '').trim() ? `tags "${options['bookCustomTags']}"` : '',
+  ].filter(Boolean);
+  if (onBook.length) said.push(`book tags: ${onBook.join(', ')}`);
   said.push(`library entries visible to ${PRIVACY_WORDS[Number(options['entryPrivacy'] ?? 3)] ?? 'you only'}`);
   const lists = [
     options['useMainList'] ? `"${options['mainList']}"` : '',
