@@ -4,7 +4,7 @@
  *
  * What a fic sends (`payloadFor`): the library entry - Read, a star rating from the bookmark's
  * rating tags, at the privacy asked for, the bookmark comment in its private notes only if asked;
- * a private reading journal entry if asked for - the comment as its text if asked, tagged with
+ * a reading journal entry if asked for, at its own privacy - the comment as its text if asked, tagged with
  * each fandom and `rec` (and the bookmark's own tags if asked), made only for a fic with a comment
  * or tags of its own to put in it unless asked for always; and the lists asked for.
  *
@@ -86,6 +86,8 @@ export interface SyncOptions {
   create: boolean;
   createOrder: CreateOrder;
   entryPrivacy: Privacy;
+  /** who can see the journal entries the sync writes - only you to begin with */
+  journalPrivacy: Privacy;
   listPrivacy: Privacy;
 }
 
@@ -108,6 +110,7 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   create: true,
   createOrder: 'recs-rated-newest',
   entryPrivacy: 3,
+  journalPrivacy: 3,
   listPrivacy: 3,
 };
 
@@ -369,7 +372,7 @@ function fieldPrints(payload: Payload, options: SyncOptions): Record<string, str
     rating: fingerprint(payload.rating),
     notes: fingerprint(payload.notes),
     privacy: fingerprint(options.entryPrivacy),
-    journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags]),
+    journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags, options.journalPrivacy]),
     lists: fingerprint([payload.lists, options.listPrivacy]),
   };
 }
@@ -983,7 +986,7 @@ export class HardcoverSync {
           book_id: book.id,
           event: 'note',
           entry: payload.entry,
-          privacy_setting_id: 3,
+          privacy_setting_id: this.options.journalPrivacy,
           tags,
           custom: { [NOTE_MARK]: id },
         })}) { id errors }`,
@@ -1000,7 +1003,7 @@ export class HardcoverSync {
       record.journal_id = noteId;
       if (changedSince('journal')) {
         await batch.add(
-          `update_reading_journal(id: ${noteId}, object: ${gql({ entry: payload.entry, tags, privacy_setting_id: 3 })}) { id errors }`,
+          `update_reading_journal(id: ${noteId}, object: ${gql({ entry: payload.entry, tags, privacy_setting_id: this.options.journalPrivacy })}) { id errors }`,
           (_result, error) => fail('journal note')(error),
         );
         changed.push('note');

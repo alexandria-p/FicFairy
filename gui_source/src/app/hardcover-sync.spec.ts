@@ -434,6 +434,20 @@ describe('Hardcover sync', () => {
     expect(fake.inserted('insert_reading_journal')).toBe(0);
   });
 
+  it('writes the journal entry at the privacy asked for, and updates it when that changes', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1', { bookmark_notes: 'yes' })]);
+    expect(fake.mutations.find((q) => q.includes('insert_reading_journal'))).toContain('privacy_setting_id: 3');
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: null, privacy_setting_id: 3 }];
+    fake.requests = [];
+    await sync(fake, store, { journalPrivacy: 1 }).run([work('1', { bookmark_notes: 'yes' })]);
+    const update = fake.mutations.find((q) => q.includes('update_reading_journal'))!;
+    expect(update).toContain('privacy_setting_id: 1');
+    expect(fake.mutations.join('\n')).not.toContain('update_user_book');
+  });
+
   it('writes no journal entry when none is asked for', async () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];

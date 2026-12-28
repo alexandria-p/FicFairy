@@ -82,6 +82,7 @@ export class HardcoverDialog {
   /** what the sync is about to do, in words, for the last page */
   protected readonly review = computed(() => {
     const o = this.options();
+    const seen = (id: number) => (id === 1 ? 'everyone' : id === 2 ? 'your followers' : 'you only');
     const n = this.covered();
     const fics = `${n} ${n === 1 ? 'fic' : 'fics'}`;
     const lines = [
@@ -89,7 +90,7 @@ export class HardcoverDialog {
       o.create
         ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`
         : "Fics not on Hardcover are left out - none are added to Hardcover's database.",
-      `Each is marked Read in your library, visible to ${o.entryPrivacy === 1 ? 'everyone' : o.entryPrivacy === 2 ? 'your followers' : 'you only'}.`,
+      `Each is marked Read in your library, visible to ${seen(o.entryPrivacy)}.`,
       o.rate ? 'Rated from your bookmark rating tags.' : 'No rating is sent.',
     ];
     if (o.journal) {
@@ -97,10 +98,10 @@ export class HardcoverDialog {
         .filter(Boolean)
         .join(' and ');
       if (o.emptyJournal) {
-        lines.push(`A private journal entry for every fic${content ? `, holding ${content}` : ''}, tagged with its fandoms and rec.`);
+        lines.push(`A journal entry for every fic${content ? `, holding ${content}` : ''}, tagged with its fandoms and rec, visible to ${seen(o.journalPrivacy)}.`);
       } else if (content) {
         lines.push(
-          `A private journal entry for each fic with ${content.replace(' and ', ' or ')} to add, tagged with its fandoms and rec. Fics with ${content.includes(' and ') ? 'neither' : 'none'} get no entry.`,
+          `A journal entry for each fic with ${content.replace(' and ', ' or ')} to add, tagged with its fandoms and rec, visible to ${seen(o.journalPrivacy)}. Fics with ${content.includes(' and ') ? 'neither' : 'none'} get no entry.`,
         );
       } else {
         lines.push('No journal entries - nothing is chosen to put in one.');
@@ -181,7 +182,7 @@ export class HardcoverDialog {
     safeSet(OPTIONS_KEY, JSON.stringify(kept));
   }
 
-  protected setPrivacy(key: 'entryPrivacy' | 'listPrivacy', value: string): void {
+  protected setPrivacy(key: 'entryPrivacy' | 'journalPrivacy' | 'listPrivacy', value: string): void {
     this.set(key, Number(value) as Privacy);
   }
 

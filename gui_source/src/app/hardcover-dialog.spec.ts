@@ -108,6 +108,12 @@ describe('the Sync with Hardcover window', () => {
     expect(legends()).toEqual(['Journal entries']);
     expect(w.box('journalComment').checked).toBe(true);
     expect(w.box('emptyJournal').checked).toBe(false);
+    const journalPrivacy = w.el.querySelector<HTMLSelectElement>('select[name=journalPrivacy]')!;
+    expect(journalPrivacy.value).toBe('3');
+    journalPrivacy.value = '2';
+    journalPrivacy.dispatchEvent(new Event('change'));
+    w.fixture.detectChanges();
+    expect(w.el.textContent).toContain('can then be seen by others');
     // the journal's own choices show only while a journal entry is asked for
     w.box('journal').click();
     w.fixture.detectChanges();
@@ -123,7 +129,7 @@ describe('the Sync with Hardcover window', () => {
     expect(step()).toContain('Step 5 of 5');
     const review = w.el.querySelector('.review')!.textContent!;
     expect(review).toContain('Sync all');
-    expect(review).toContain('A private journal entry for each fic with your bookmark comment to add');
+    expect(review).toContain('A journal entry for each fic with your bookmark comment to add, tagged with its fandoms and rec, visible to your followers.');
     expect(review).toContain('Private notes are left as they are.');
     expect(review).toContain(
       'Lists: every fic added to "Fanfiction" list on Hardcover, any recs added to "Fanfiction recs" list on Hardcover. ' +

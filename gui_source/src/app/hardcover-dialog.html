@@ -24,7 +24,7 @@
       @case ('signed-out') {
         <p>
           Adds the fics in your FicFairy index to your Hardcover library: each marked as read, with a star
-          rating from your bookmark's rating tags, and your bookmark comment and tags in a private reading
+          rating from your bookmark's rating tags, and your bookmark comment and tags in a reading
           journal entry if you like. Nothing is fetched from AO3.
         </p>
         <p class="hint">Sync with Hardcover needs a Hardcover supporter or librarian account.</p>
@@ -116,7 +116,7 @@
               @case (3) {
             <fieldset>
               <legend>Journal entries</legend>
-              <p class="hint">Choose whether to create a private reading journal entry for each fic in this sync too.</p>
+              <p class="hint">Choose whether to create a reading journal entry for each fic in this sync too.</p>
               <label class="with-box">
                 <input type="checkbox" name="journal" [checked]="options().journal" (change)="set('journal', $any($event.target).checked)" />
                 Yes, create a journal entry for each fic
@@ -152,6 +152,17 @@
                     other than a rating or <code>rec</code>. Fandoms, <code>rec</code> and the same-on-every-entry tag
                     are still added to every entry that is made.
                   </p>
+                  <label class="row">
+                    Who can see your journal entries
+                    <select name="journalPrivacy" (change)="setPrivacy('journalPrivacy', $any($event.target).value)">
+                      @for (choice of privacy; track choice.id) {
+                        <option [value]="choice.id" [selected]="options().journalPrivacy === choice.id">{{ choice.label }}</option>
+                      }
+                    </select>
+                  </label>
+                  @if (options().journalPrivacy !== 3) {
+                    <p class="hint nested">Your bookmark comment and the tags on each entry can then be seen by others on Hardcover.</p>
+                  }
                 </div>
               }
             </fieldset>

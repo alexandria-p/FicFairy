@@ -16,11 +16,12 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
 - **Adds it to your profile** as *Read*, at the privacy you choose (only you, to begin with).
 - **Rates it**, if you tick *Rate from bookmark tags*: a bookmark tag like `4`, `4.5`, `4 stars` or `⭐⭐⭐⭐`. Two tags that disagree give no rating, and the sync says so.
 - **Puts your bookmark comment in its private notes**, only if you tick *Add the bookmark comment to the library entry's private notes* (off to begin with). This replaces any notes already there.
-- **Writes a private reading journal entry**, if you tick *Yes, create a journal entry for each fic* (on to begin with). It is tagged with each fandom, and `rec` for a rec. The choices under it:
+- **Writes a reading journal entry**, if you tick *Yes, create a journal entry for each fic* (on to begin with). It is tagged with each fandom, and `rec` for a rec. The choices under it:
   - *Add the bookmark comment to the journal entry* (on) - your comment as its text. The summary is never put in: it already went up with the fic's book.
   - *Copy each fic's bookmark tags onto its journal entry* - your own AO3 bookmark tags, each fic its own (rating tags left out).
   - *Add the same tag to every journal entry* - one tag of your choosing (`fic` unless you change it) on all of them, so you can find everything the sync logged.
   - *Make a journal entry even for a fic with no comment or tags* (off) - otherwise a fic gets a journal entry only when it has a comment to add, or bookmark tags to copy other than a rating or `rec`.
+  - *Who can see your journal entries* - only you to begin with, or your followers, or everyone. Your comment and the entry's tags are seen by whoever can see the entry.
 - Journal entries already written are never taken away, whatever you choose later.
 - **Adds it to your lists**: *Fanfiction* for every fic, *Fanfiction recs* for your recs, and a list per fandom if you ask. A list you already have with that name is used as it is.
 
