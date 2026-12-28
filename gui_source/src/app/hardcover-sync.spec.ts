@@ -192,17 +192,22 @@ describe('Hardcover sync', () => {
     expect(descriptionFor(work('2', { fandoms: [], summary: '' }))).toBe('(Fanfiction)');
   });
 
-  it('sends the comment as private notes, and the fandoms and rec as private tags', () => {
+  it('writes the comment as the journal entry - never the summary - tagged with the fandoms and rec', () => {
     const payload = payloadFor(
       work('1', { bookmark_rec: true, bookmark_notes: '<p>Loved it &amp; more</p>', bookmark_tags: ['4 stars', 'comfort'] }),
       { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true },
     );
-    expect(payload.notes).toBe('Loved it & more');
+    expect(payload.entry).toBe('Loved it & more');
+    expect(payload.notes).toBeNull();
     expect(payload.rating).toBe(4);
     expect(payload.tags).toEqual(['Heated Rivalry', 'rec', 'comfort']);
     expect(payload.lists).toEqual(['Fanfiction', 'Fanfiction recs']);
-    expect(payload.entry).toContain('A summary.');
-    expect(payload.entry).toContain('Relationships: A/B');
+  });
+
+  it('with no journal entry asked for, only marks it read, the comment in its private notes', () => {
+    const payload = payloadFor(work('1', { bookmark_notes: 'Loved it' }), { ...DEFAULT_SYNC_OPTIONS, journal: false });
+    expect(payload.entry).toBeNull();
+    expect(payload.notes).toBe('Loved it');
   });
 
   it('puts a tag of the reader\'s own on every journal note only when asked', () => {
@@ -351,8 +356,9 @@ describe('Hardcover sync', () => {
     const store = new MemoryStore();
     const result = await sync(fake, store, { entryPrivacy: 2 }).run([work('1', { bookmark_tags: ['5'], bookmark_notes: 'yes' })]);
     const all = fake.mutations.join('\n');
-    expect(all).toContain('insert_user_book(object: {book_id: 1, status_id: 3, rating: 5, private_notes: "yes", privacy_setting_id: 2, imported: true})');
+    expect(all).toContain('insert_user_book(object: {book_id: 1, status_id: 3, rating: 5, privacy_setting_id: 2, imported: true})');
     expect(all).toContain('insert_reading_journal(');
+    expect(all).toContain('entry: "yes"');
     expect(all).toContain('privacy_setting_id: 3');
     expect(all).toContain('{tag: "Heated Rivalry", category: "Tag", spoiler: false}');
     expect(all).not.toContain('{tag: "fic"');
@@ -379,10 +385,10 @@ describe('Hardcover sync', () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
     const store = new MemoryStore();
-    await sync(fake, store).run([work('1')]);
+    await sync(fake, store, { journal: false }).run([work('1')]);
     fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: null, privacy_setting_id: 3 }];
     fake.requests = [];
-    const result = await sync(fake, store).run([work('1', { bookmark_notes: 'a new comment' })]);
+    const result = await sync(fake, store, { journal: false }).run([work('1', { bookmark_notes: 'a new comment' })]);
     const update = fake.mutations.find((q) => q.includes('update_user_book'))!;
     expect(update).toContain('private_notes: "a new comment"');
     expect(update).not.toContain('status_id');
@@ -390,6 +396,30 @@ describe('Hardcover sync', () => {
     expect(fake.inserted('insert_user_book')).toBe(0);
     expect(result.updated).toBe(1);
     expect(fileIn(store).works['1'].syncs?.map((s) => s.did)).toEqual(['made', 'updated']);
+  });
+
+  it('updates the journal entry in place when the comment changes, leaving the private notes alone', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1', { bookmark_notes: 'first' })]);
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: 'my own', privacy_setting_id: 3 }];
+    fake.requests = [];
+    await sync(fake, store).run([work('1', { bookmark_notes: 'second' })]);
+    const all = fake.mutations.join('\n');
+    expect(all).toContain('update_reading_journal(');
+    expect(all).toContain('entry: "second"');
+    expect(all).not.toContain('private_notes');
+    expect(fake.inserted('insert_reading_journal')).toBe(0);
+  });
+
+  it('writes no journal entry when none is asked for', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    await sync(fake, new MemoryStore(), { journal: false }).run([work('1', { bookmark_notes: 'yes' })]);
+    const all = fake.mutations.join('\n');
+    expect(all).not.toContain('reading_journal');
+    expect(all).toContain('private_notes: "yes"');
   });
 
   it('takes a fic off the rec list it put it on once it is no longer a rec, and off no other list', async () => {

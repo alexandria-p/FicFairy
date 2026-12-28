@@ -4,7 +4,7 @@ It is under **Advanced options** on the Works tab. It needs a Hardcover **suppor
 
 ## The window
 
-The window asks four pages: **which fics** (and whether to add missing ones to Hardcover's database), **your Hardcover library** (rating, tags, journal entry, privacy), **lists**, and a **review** of your choices before **Start sync**. The review page also has *Advanced - tell me more about how this sync works*, folded away: the order fics are synced in, the 50-a-day limit, and what syncing again changes.
+The window asks four pages: **which fics** (and whether to add missing ones to Hardcover's database), **your Hardcover library** (journal entry, rating, privacy), **lists**, and a **review** of your choices before **Start sync**. The review page also has *Advanced - tell me more about how this sync works*, folded away: the order fics are synced in, the 50-a-day limit, and what syncing again changes.
 
 ## Signing in
 
@@ -15,8 +15,10 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
 - **Finds the fic on Hardcover** by its title and author. If it is not there, it **adds it to Hardcover's database**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with its summary as the description, then its fandoms in brackets - for example *(Heated Rivalry, Hockey RPF fanfiction)*.
 - **Adds it to your profile** as *Read*, at the privacy you choose (only you, to begin with).
 - **Rates it**, if you tick *Rate from bookmark tags*: a bookmark tag like `4`, `4.5`, `4 stars` or `⭐⭐⭐⭐`. Two tags that disagree give no rating, and the sync says so.
-- **Puts your bookmark comment in its private notes.** It is not posted as a review.
-- **Writes a private reading journal entry** with the fic's summary and tags, tagged with each fandom, and `rec` for a rec. With *Sync bookmark tags* ticked, your bookmark tags go there too (rating tags left out). With *Tag every journal entry this sync writes* ticked (off to begin with), every entry also gets a tag of your choosing - `fic` unless you change it.
+- **Writes a private reading journal entry**, if you tick *Yes, create a journal entry for each fic* (on to begin with). Your bookmark comment is its text - not the summary, which already went up with the fic's book - and it is tagged with each fandom, and `rec` for a rec. Two more choices go with it:
+  - *Copy each fic's bookmark tags onto its journal entry* - your own AO3 bookmark tags, each fic its own (rating tags left out).
+  - *Add the same tag to every journal entry* - one tag of your choosing (`fic` unless you change it) on all of them, so you can find everything the sync logged.
+- **Without a journal entry**, the fic is only marked read, and your bookmark comment goes in its private notes. Journal entries already written are never taken away.
 - **Adds it to your lists**: *Fanfiction* for every fic, *Fanfiction recs* for your recs, and a list per fandom if you ask. A list you already have with that name is used as it is.
 
 ## Which fics

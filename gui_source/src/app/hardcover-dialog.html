@@ -77,7 +77,7 @@
                 it carries on with the fics already on Hardcover, and says how many are left for tomorrow.
               </p>
               @if (asksOrder()) {
-                <fieldset class="nested order">
+                <fieldset class="order">
                   <legend>Which to create first</legend>
                   <label><input type="radio" name="createOrder" value="recs-rated-newest" [checked]="options().createOrder === 'recs-rated-newest'" (change)="setOrder('recs-rated-newest')" /> Recs, then rated, then newest bookmarks</label>
                   <label><input type="radio" name="createOrder" value="newest" [checked]="options().createOrder === 'newest'" (change)="setOrder('newest')" /> Newest bookmarks</label>
@@ -89,27 +89,44 @@
               @case (2) {
             <fieldset>
               <legend>Your Hardcover library</legend>
-              <p class="hint">
-                Each fic goes into your Hardcover library as <strong>Read</strong>, with your bookmark comment in its private
-                notes and a <strong>reading journal entry</strong> holding its summary and tags.
+              <p class="hint">Each fic goes into your Hardcover library as <strong>Read</strong>.</p>
+              <p class="hint">Choose whether to create a journal entry for each fic in this sync too.</p>
+              <label class="with-box">
+                <input type="checkbox" name="journal" [checked]="options().journal" (change)="set('journal', $any($event.target).checked)" />
+                Yes, create a journal entry for each fic
+              </label>
+              <p class="hint nested">
+                @if (options().journal) {
+                  Your bookmark comment is its text. It is private, and tagged with the fic's fandoms (and <code>rec</code> for a rec).
+                } @else {
+                  Each fic is only marked as read, with your bookmark comment in its private notes.
+                }
               </p>
+              @if (options().journal) {
+                <div class="nested">
+                  <label class="with-box">
+                    <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
+                    Copy each fic's bookmark tags onto its journal entry
+                  </label>
+                  <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>, each fic its own. Rating tags are left out.</p>
+                  <label class="with-box">
+                    <input type="checkbox" name="useEntryTag" [checked]="options().useEntryTag" (change)="set('useEntryTag', $any($event.target).checked)" />
+                    Add the same tag to every journal entry
+                  </label>
+                  <p class="hint nested">One tag on all of them, so you can find every fic this sync logged.</p>
+                  @if (options().useEntryTag) {
+                    <input class="text nested" type="text" name="entryTag" aria-label="Tag for every journal entry" [value]="options().entryTag" (change)="set('entryTag', $any($event.target).value.trim() || 'fic')" />
+                  }
+                </div>
+              }
               <label class="with-box">
                 <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
                 Rate from bookmark tags
               </label>
-              <p class="hint nested">A tag like <code>4</code>, <code>4.5</code>, <code>4 star</code>, <code>4 stars</code> or <code>⭐️⭐️⭐️⭐️</code>.</p>
-              <label class="with-box">
-                <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
-                Sync bookmark tags with the Hardcover entry
-              </label>
-              <p class="hint nested">As private tags on its journal note, beside each fandom and <code>rec</code>. Rating tags are left out.</p>
-              <label class="with-box">
-                <input type="checkbox" name="useEntryTag" [checked]="options().useEntryTag" (change)="set('useEntryTag', $any($event.target).checked)" />
-                Tag every journal entry this sync writes
-              </label>
-              @if (options().useEntryTag) {
-                <input class="text nested" type="text" name="entryTag" aria-label="Tag for every journal entry" [value]="options().entryTag" (change)="set('entryTag', $any($event.target).value.trim() || 'fic')" />
-              }
+              <p class="hint nested">
+                A tag like <code>4</code>, <code>4.5</code>, <code>4 star</code>, <code>4 stars</code> or <code>⭐️⭐️⭐️⭐️</code> sets the
+                fic's star rating in your library, journal entry or not.
+              </p>
               <label class="row">
                 Who can see your entry
                 <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">
@@ -125,14 +142,16 @@
               <legend>Lists</legend>
               <label class="with-box">
                 <input type="checkbox" name="useMainList" [checked]="options().useMainList" (change)="set('useMainList', $any($event.target).checked)" />
-                Add fics to a list
+                Add synced fics to a list on Hardcover?
               </label>
               @if (options().useMainList) {
                 <input class="text nested" type="text" name="mainList" aria-label="List name" [value]="options().mainList" (change)="set('mainList', $any($event.target).value.trim() || 'Fanfiction')" />
               }
               <label class="with-box">
                 <input type="checkbox" name="useRecList" [checked]="options().useRecList" (change)="set('useRecList', $any($event.target).checked)" />
-                Add recs to a list
+                Add recs from the sync to a list on Hardcover?
+                <span class="info" tabindex="0" role="img" aria-label="Recs are the bookmarks you've marked as recommended on AO3"
+                  title="Recs are the bookmarks you've marked as recommended on AO3">i</span>
               </label>
               @if (options().useRecList) {
                 <input class="text nested" type="text" name="recList" aria-label="Rec list name" [value]="options().recList" (change)="set('recList', $any($event.target).value.trim() || 'Fanfiction recs')" />
@@ -172,8 +191,8 @@
               <li>Every fic is looked for on Hardcover first, by its title and author.</li>
               <li>Fics that are not there are added to Hardcover's database, in the order picked under <em>Which to create first</em>:
                 {{ orderWords() }}.</li>
-              <li>Then each fic is added to your profile (or brought up to date), in that same order: marked as read, rated, your
-                bookmark comment as private notes, its journal entry, and its lists.</li>
+              <li>Then each fic is added to your library (or brought up to date), in that same order: marked as read, rated, its
+                journal entry if you asked for one, and its lists.</li>
             </ol>
             <p>A sync that is stopped part-way keeps everything done so far, and the next sync carries on from there.</p>
 
@@ -191,8 +210,8 @@
               <li>FicFairy remembers what it sent for each fic. A fic whose bookmark hasn't changed since is passed over without
                 asking Hardcover anything.</li>
               <li>When a bookmark has changed - a new comment, a rating tag, a rec added or taken off - only what changed is
-                sent. Your existing profile entry is updated, and the journal entry FicFairy wrote is updated in place rather
-                than a new one added.</li>
+                sent. Your existing library entry is updated, and the journal entry FicFairy wrote is updated in place rather
+                than a new one added. Turning journal entries off later leaves the ones already written where they are.</li>
               <li>Anything you change on Hardcover yourself is kept, unless that part of the bookmark changes in FicFairy
                 afterwards.</li>
               <li>A fic is never marked read a second time, and is only ever taken off your recs list - and only if this sync put

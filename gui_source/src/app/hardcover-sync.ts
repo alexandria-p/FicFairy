@@ -2,10 +2,10 @@
  * Sync with Hardcover: each indexed fic's Hardcover fic page found or made, and the reader's
  * profile entry for it marked Read - from the index alone, never reaching AO3.
  *
- * What a fic sends (`payloadFor`): the profile entry - Read, a star rating from the bookmark's
- * rating tags, the bookmark comment as private notes, at the privacy asked for; a private reading
- * journal note with the summary and the fic's tags, tagged `fic`, each fandom and `rec` (and the
- * bookmark's own tags if asked); and the lists asked for.
+ * What a fic sends (`payloadFor`): the library entry - Read, a star rating from the bookmark's
+ * rating tags, at the privacy asked for; a private reading journal entry holding the bookmark
+ * comment, tagged with each fandom and `rec` (and the bookmark's own tags if asked) - or, with no
+ * journal entry asked for, the comment in the library entry's private notes; and the lists asked for.
  *
  * **What the sync did is kept in `hardcover/<Hardcover user id>.json`** at the library's top, one
  * file per Hardcover account (`SyncFile`) - never in an index entry. It is how a later sync skips a
@@ -63,6 +63,11 @@ export interface SyncOptions {
   useRecList: boolean;
   recList: string;
   fandomLists: boolean;
+  /**
+   * whether each fic gets a reading journal entry - the bookmark comment as its text, tagged with
+   * its fandoms and rec - or is only marked Read, the comment then in the entry's private notes
+   */
+  journal: boolean;
   /** one tag on every journal note this sync writes, and its text - off to begin with */
   useEntryTag: boolean;
   entryTag: string;
@@ -82,6 +87,7 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   useRecList: true,
   recList: 'Fanfiction recs',
   fandomLists: false,
+  journal: true,
   useEntryTag: false,
   entryTag: 'fic',
   rate: true,
@@ -296,8 +302,10 @@ export function filingFrom(
 export interface Payload {
   rating: number | null;
   ratingConflict: boolean;
-  notes: string;
-  entry: string;
+  /** the comment for the entry's private notes; null leaves them as they are (the comment is in the journal) */
+  notes: string | null;
+  /** the journal entry's text; null for no journal entry */
+  entry: string | null;
   tags: string[];
   lists: string[];
 }
@@ -312,31 +320,14 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   if (options.useMainList && options.mainList.trim()) lists.push(options.mainList.trim());
   if (options.fandomLists) lists.push(...(work.fandoms ?? []));
   if (work.bookmark_rec && options.useRecList && options.recList.trim()) lists.push(options.recList.trim());
-  const t = work.tags;
-  const tagLines = t
-    ? [
-        ['Rating', t.rating ? [t.rating] : []],
-        ['Warnings', work.warnings ?? []],
-        ['Categories', t.categories ?? []],
-        ['Relationships', t.relationships ?? []],
-        ['Characters', t.characters ?? []],
-        ['Additional tags', t.additional ?? []],
-      ]
-        .filter(([, values]) => (values as string[]).length)
-        .map(([label, values]) => `${label}: ${(values as string[]).join(', ')}`)
-    : [];
-  const entry = [
-    `From FicFairy - AO3 work ${work.id}`,
-    plainText(work.summary ?? ''),
-    tagLines.join('\n'),
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  // the comment is the journal entry's text - the summary already went up with the fic's book -
+  // or, with no journal entry, the library entry's private notes
+  const comment = plainText(work.bookmark_notes ?? '');
   return {
     rating: typeof rated === 'number' ? rated : null,
     ratingConflict: rated === 'conflict',
-    notes: plainText(work.bookmark_notes ?? ''),
-    entry,
+    notes: options.journal ? null : comment,
+    entry: options.journal ? comment : null,
     tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
     lists: [...new Set(lists)],
   };
@@ -358,7 +349,7 @@ function fieldPrints(payload: Payload, options: SyncOptions): Record<string, str
     rating: fingerprint(payload.rating),
     notes: fingerprint(payload.notes),
     privacy: fingerprint(options.entryPrivacy),
-    journal: fingerprint([payload.entry, payload.tags]),
+    journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags]),
     lists: fingerprint([payload.lists, options.listPrivacy]),
   };
 }
@@ -944,7 +935,8 @@ export class HardcoverSync {
         object['rating'] = payload.rating;
         changed.push('rating');
       }
-      if (changedSince('notes') && (entry.private_notes ?? '') !== payload.notes) {
+      // null: the comment is in the journal entry, and the private notes are the reader's to keep
+      if (payload.notes !== null && changedSince('notes') && (entry.private_notes ?? '') !== payload.notes) {
         object['private_notes'] = payload.notes;
         changed.push('notes');
       }
@@ -959,10 +951,13 @@ export class HardcoverSync {
       }
     }
 
-    // the note: the sync's own, written once and updated in place
+    // the note: the sync's own, written once and updated in place - and never taken away when
+    // journal entries are turned off; it is only no longer written
     const noteId = record.journal_id ?? notes.get(book.id);
     const tags = payload.tags.map((tag) => ({ tag, category: 'Tag', spoiler: false }));
-    if (!noteId) {
+    if (payload.entry === null) {
+      if (noteId) record.journal_id = noteId;
+    } else if (!noteId) {
       await batch.add(
         `insert_reading_journal(object: ${gql({
           book_id: book.id,

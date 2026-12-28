@@ -95,7 +95,17 @@ describe('the Sync with Hardcover window', () => {
     expect(legends()).toEqual(['Which fics', 'Fics not on Hardcover', 'Which to create first']);
     await w.goTo(2);
     expect(legends()).toEqual(['Your Hardcover library']);
-    expect(w.el.textContent).toContain('reading journal entry');
+    expect(w.el.textContent).toContain('Each fic goes into your Hardcover library as Read.');
+    // the journal's own choices show only while a journal entry is asked for
+    expect(w.box('bookmarkTags')).not.toBeNull();
+    w.box('journal').click();
+    w.fixture.detectChanges();
+    expect(w.el.querySelector('input[name=bookmarkTags]')).toBeNull();
+    expect(w.el.querySelector('input[name=useEntryTag]')).toBeNull();
+    expect(w.box('rate')).not.toBeNull();
+    expect(w.el.textContent).toContain('only marked as read');
+    w.box('journal').click();
+    w.fixture.detectChanges();
     w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
     w.fixture.detectChanges();
     expect(legends()).toEqual(['Lists']);

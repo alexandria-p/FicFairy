@@ -90,11 +90,18 @@ export class HardcoverDialog {
       o.create
         ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`
         : "Fics not on Hardcover are left out - none are added to Hardcover's database.",
-      `Each is marked Read in your library, visible to ${privacy(o.entryPrivacy)}, with a private journal entry.`,
+      `Each is marked Read in your library, visible to ${privacy(o.entryPrivacy)}.`,
       o.rate ? 'Rated from your bookmark rating tags.' : 'No rating is sent.',
-      o.bookmarkTags ? 'Your bookmark tags go on the journal entry (rating tags left out).' : 'Bookmark tags are not sent.',
     ];
-    if (o.useEntryTag && o.entryTag.trim()) lines.push(`Every journal entry is tagged "${o.entryTag.trim()}".`);
+    if (o.journal) {
+      lines.push(
+        'A private journal entry for each, with your bookmark comment as its text, tagged with its fandoms' +
+          (o.bookmarkTags ? ', rec and your bookmark tags.' : ' and rec.'),
+      );
+      if (o.useEntryTag && o.entryTag.trim()) lines.push(`Every journal entry is also tagged "${o.entryTag.trim()}".`);
+    } else {
+      lines.push('No journal entries - your bookmark comment goes in each fic\'s private notes.');
+    }
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
       o.useRecList && o.recList.trim() ? `any recs added to "${o.recList.trim()}" list on Hardcover` : '',
