@@ -283,7 +283,7 @@ fieldset label.held-choice {
 
 /* how the sync works, folded away under the options */
 .how-it-works {
-  margin-top: 16px;
+  margin-top: 22px;
   border-top: 1px solid var(--border);
   padding-top: 12px;
 }
@@ -360,6 +360,6 @@ fieldset label.held-choice {
 
 
 /* set apart from the tag boxes above it */
-label.keep-tags {
-  margin-top: 16px;
+fieldset label.keep-tags {
+  margin-top: 22px;
 }
