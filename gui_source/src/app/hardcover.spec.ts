@@ -8,6 +8,7 @@ import {
   HardcoverBrowser,
   HardcoverSession,
   isHardcoverReturn,
+  requestName,
 } from './hardcover';
 import { HelperConnection, readPageConfig } from './helper-connection';
 
@@ -213,5 +214,62 @@ describe('the Hardcover API', () => {
     const browser = new FakeBrowser();
     browser.handlers.push(() => json({ errors: [{ message: 'field not found' }] }));
     await expect(new HardcoverApi(tokens, browser).query('query { x }')).rejects.toThrow('field not found');
+  });
+
+  it('logs every failed request with its status and body, and puts Hardcover\'s own words in the error', async () => {
+    const browser = new FakeBrowser();
+    browser.handlers.push(() => json({ error: 'invalid_query', error_description: 'unexpected token at 1:12' }, 400));
+    const api = new HardcoverApi(tokens, browser);
+    const logged: string[] = [];
+    api.onFailure = (line) => logged.push(line);
+    await expect(api.query('mutation { m0: insert_book(object: {title: "x"}) { id } m1: update_book(id: 1) { id } }', {}, 2)).rejects.toThrow(
+      'Hardcover answered 400: invalid_query: unexpected token at 1:12.',
+    );
+    expect(logged).toEqual([
+      'Hardcover request failed (insert_book, update_book): HTTP 400 - {"error":"invalid_query","error_description":"unexpected token at 1:12"}',
+    ]);
+  });
+
+  it('logs a malformed-body refusal, GraphQL errors on a 200, a body that is not JSON, and a 429 waited out', async () => {
+    const answers = [
+      json({ error: 'Malformed request body' }, 400),
+      json({ errors: [{ message: 'field "x" not found', extensions: { code: 'validation-failed' } }] }),
+      new Response('<html>Bad gateway</html>', { status: 200 }),
+      json({}, 429, { 'retry-after': '1' }),
+      json({ data: { ok: true } }),
+    ];
+    const browser = new FakeBrowser();
+    browser.handlers.push(() => answers.shift()!);
+    const api = new HardcoverApi(tokens, browser);
+    const logged: string[] = [];
+    api.onFailure = (line) => logged.push(line);
+    await expect(api.query('query { a }')).rejects.toThrow('Hardcover answered 400: Malformed request body.');
+    await expect(api.query('query ($me: Int!) { x(where: {id: {_eq: $me}}) { id } }')).rejects.toThrow('field "x" not found (validation-failed)');
+    await expect(api.query('query { b }')).rejects.toThrow('not JSON');
+    expect(await api.query('query { ok }')).toEqual({ ok: true });
+    expect(logged).toEqual([
+      'Hardcover request failed (a): HTTP 400 - {"error":"Malformed request body"}',
+      'Hardcover request failed (x): HTTP 200 - [{"message":"field \\"x\\" not found","extensions":{"code":"validation-failed"}}]',
+      'Hardcover request failed (b): HTTP 200 - <html>Bad gateway</html>',
+      'Hardcover request failed (ok): HTTP 429 - {}',
+    ]);
+  });
+
+  it('keeps only the start of a long body in the log', async () => {
+    const browser = new FakeBrowser();
+    browser.handlers.push(() => new Response('x'.repeat(5000), { status: 500 }));
+    const api = new HardcoverApi(tokens, browser);
+    const logged: string[] = [];
+    api.onFailure = (line) => logged.push(line);
+    await expect(api.query('query { a }')).rejects.toThrow('Hardcover answered 500');
+    expect(logged[0]).toContain('... (5000 characters in all)');
+    expect(logged[0].length).toBeLessThan(2200);
+  });
+
+  it('names a request by its top-level fields, aliases and arguments aside', () => {
+    expect(requestName('query ($me: Int!) { me { id } user_books(where: {id: {_eq: 1}}) { id } }')).toBe('me, user_books');
+    expect(requestName('mutation { m0: insert_list_book(object: {list_id: 1}) { id } m1: insert_list_book(object: {}) { id } }')).toBe(
+      'insert_list_book',
+    );
   });
 });

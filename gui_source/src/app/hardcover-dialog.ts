@@ -8,8 +8,16 @@ import {
   HardcoverSync,
   PRIVACY,
   Privacy,
+  READING_STATUSES,
+  ReadingStatus,
   SyncOptions,
   SyncResult,
+  fandomsAmong,
+  sameListName,
+  typedTags,
+  FicTagKinds,
+  bookKinds,
+  journalKinds,
   worksToSync,
 } from './hardcover-sync';
 import { DummyData } from './dummy-data';
@@ -32,7 +40,24 @@ function savedOptions(): SyncOptions {
     // saved before each list had a tick of its own: an empty name was the list unticked
     if (saved.useMainList === undefined && saved.mainList === '') Object.assign(saved, { useMainList: false, mainList: DEFAULT_SYNC_OPTIONS.mainList });
     if (saved.useRecList === undefined && saved.recList === '') Object.assign(saved, { useRecList: false, recList: DEFAULT_SYNC_OPTIONS.recList });
-    return { ...DEFAULT_SYNC_OPTIONS, ...saved, workIds: null };
+    // saved with one box for both: "add new tags to fics already there" unticked keeps both as they were
+    const old = saved as Partial<SyncOptions> & { tagExisting?: boolean };
+    if (old.tagExisting === false && old.keepBookTags === undefined && old.keepJournalTags === undefined)
+      Object.assign(saved, { keepBookTags: true, keepJournalTags: true });
+    delete old.tagExisting;
+    // saved with one box for all of a fic's AO3 tags: ticked meant fandoms, relationships, characters and additional tags
+    const older = saved as Partial<SyncOptions> & { ficTags?: boolean; journalFicTags?: boolean };
+    if (older.ficTags && older.bookFandoms === undefined)
+      Object.assign(saved, { bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true });
+    if (older.journalFicTags && older.journalRelationships === undefined)
+      Object.assign(saved, { journalFandoms: true, journalRelationships: true, journalCharacters: true, journalAdditional: true });
+    // saved before the kinds sat under one box of their own: a kind ticked means the box is too
+    if (saved.bookAo3Tags === undefined && (['bookFandoms', 'bookRelationships', 'bookCharacters', 'bookAdditional', 'bookRating'] as const).some((k) => saved[k]))
+      saved.bookAo3Tags = true;
+    delete older.ficTags;
+    delete older.journalFicTags;
+    const skipFandoms = Array.isArray(saved.skipFandoms) ? saved.skipFandoms.filter((f) => typeof f === 'string') : [];
+    return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms, workIds: null };
   } catch {
     return { ...DEFAULT_SYNC_OPTIONS };
   }
@@ -67,6 +92,8 @@ export class HardcoverDialog {
 
   protected readonly membershipUrl = MEMBERSHIP_URL;
   protected readonly privacy = PRIVACY;
+  protected readonly statuses = READING_STATUSES;
+  protected readonly statusLabel = computed(() => READING_STATUSES.find((s) => s.id === this.options().status)?.label ?? 'Read');
   protected readonly dailyLimit = DAILY_NEW_BOOKS;
   protected readonly options = signal<SyncOptions>(savedOptions());
   protected readonly stage = signal<Stage>('options');
@@ -90,35 +117,67 @@ export class HardcoverDialog {
     const fics = `${n} ${n === 1 ? 'fic' : 'fics'}`;
     const lines = [
       this.workIds() ? `Sync the selected fics: ${fics}.` : o.scope === 'recs' ? `Sync only your recs: ${fics}.` : `Sync all: ${fics}.`,
+      o.onlyNew
+        ? 'Fics already on your Hardcover profile are skipped and left as they are.'
+        : 'Fics already on your Hardcover profile are updated.',
       o.create
         ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`
         : "Fics not on Hardcover are left out - none are added to Hardcover's database.",
-      `Each is marked Read in your library, visible to ${seen(o.entryPrivacy)}.`,
+      `Each is marked ${this.statusLabel()} in your library, visible to ${seen(o.entryPrivacy)}.`,
       o.rate ? 'Rated from your bookmark rating tags.' : 'No rating is sent.',
     ];
+    const custom = (on: boolean, text: string) => (on ? typedTags(text) : []);
+    // the AO3 tag kinds chosen, in words
+    const kindWords = (k: FicTagKinds) =>
+      [k.rating ? 'rating and category' : '', k.fandoms ? 'fandoms' : '', k.relationships ? 'relationships' : '', k.characters ? 'characters' : '', k.additional ? 'additional freeform tags' : '']
+        .filter(Boolean);
+    const theFics = (words: string[]) => (words.length ? `its AO3 ${words.join(', ')}` : '');
     if (o.journal) {
-      const content = [o.journalComment ? 'your bookmark comment' : '', o.bookmarkTags ? 'your bookmark tags' : '']
+      const entryCustom = custom(o.useEntryTag, o.entryTag);
+      const tagged = [
+        ...entryCustom.map((t) => `"${t}"`),
+        theFics(kindWords({ ...journalKinds(o), fandoms: false })),
+        o.bookmarkTags ? 'your bookmark tags' : '',
+      ].filter(Boolean);
+      const tagWords = [
+        ...tagged,
+        o.journalFandoms ? 'its fandoms' : '',
+        o.journalRecTag && o.journalRecName.trim() ? `"${o.journalRecName.trim()}" for a recommended bookmark` : '',
+      ]
         .filter(Boolean)
-        .join(' and ');
-      if (o.emptyJournal) {
-        lines.push(`A journal entry for every fic${content ? `, holding ${content}` : ''}, tagged with its fandoms and rec, visible to ${seen(o.journalPrivacy)}.`);
-      } else if (content) {
-        lines.push(
-          `A journal entry for each fic with ${content.replace(' and ', ' or ')} to add, tagged with its fandoms and rec, visible to ${seen(o.journalPrivacy)}. Fics with ${content.includes(' and ') ? 'neither' : 'none'} get no entry.`,
-        );
+        .join(', ')
+        .replace(/, ([^,]*)$/, ' and $1');
+      const taggedWith = tagWords ? `, tagged with ${tagWords}` : '';
+      const holding = o.journalComment ? ', holding your bookmark comment' : '';
+      if (entryCustom.length) {
+        lines.push(`A journal entry for every fic${holding}${taggedWith}, visible to ${seen(o.journalPrivacy)}.`);
+      } else if (o.journalComment || tagged.length) {
+        const any = [o.journalComment ? 'a bookmark comment' : '', ...tagged].filter(Boolean).join(' or ');
+        lines.push(`A journal entry for each fic with ${any} to add${taggedWith}, visible to ${seen(o.journalPrivacy)}. Fics with none of that get no entry.`);
       } else {
         lines.push('No journal entries - nothing is chosen to put in one.');
       }
-      if ((o.emptyJournal || content) && o.useEntryTag && o.entryTag.trim())
-        lines.push(`Every journal entry is also tagged "${o.entryTag.trim()}".`);
     } else {
       lines.push('No journal entries.');
     }
-    lines.push(o.notesComment ? "Your bookmark comment goes in each fic's private notes." : 'Private notes are left as they are.');
+    const onBook = [
+      theFics(kindWords(bookKinds(o))),
+      o.bookBookmarkTags ? 'your bookmark tags' : '',
+      ...custom(o.useBookTags, o.bookCustomTags).map((t) => `"${t}"`),
+      o.bookRecTag && o.bookRecName.trim() ? `"${o.bookRecName.trim()}" for a recommended bookmark` : '',
+    ].filter(Boolean);
+    if (onBook.length) lines.push(`Each fic's book on Hardcover gets ${onBook.join(', ')} as Tags, which everyone can see.`);
+    if (o.bookWarnings) lines.push("Each fic's AO3 archive warnings go on its book's Content Warnings, which everyone can see.");
+    if (!o.onlyNew && (o.keepJournalTags || o.keepBookTags)) {
+      const kept = [o.keepJournalTags ? 'journal entries' : '', o.keepBookTags ? 'books' : ''].filter(Boolean).join(' and ');
+      lines.push(`Fics already in your Hardcover profile keep the tags on their ${kept} as they are: no new tags are added.`);
+    }
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
       o.useRecList && o.recList.trim() ? `any recs added to "${o.recList.trim()}" list on Hardcover` : '',
-      o.fandomLists ? 'each fic added to a list for each of its fandoms' : '',
+      o.fandomLists
+        ? `each fic added to a list for each of its fandoms${this.fandoms().length > this.fandomsTicked() ? ` (${this.fandomsTicked()} of ${this.fandoms().length} fandoms)` : ''}`
+        : '',
     ].filter(Boolean);
     const seenBy = o.listPrivacy === 2 ? 'your followers' : 'you';
     lines.push(
@@ -144,10 +203,17 @@ export class HardcoverDialog {
     if (!this.workIds()) return 'Sync with Hardcover';
     return `Sync ${n} ${n === 1 ? 'work' : 'works'} with Hardcover`;
   });
-  /** how many fics this sync covers, with the options as they stand */
-  protected readonly covered = computed(
-    () => worksToSync(this.library.worksById().values(), { ...this.options(), workIds: this.workIds() }).length,
+  /** the fics this sync covers, with the options as they stand */
+  private readonly coveredWorks = computed(() =>
+    worksToSync(this.library.worksById().values(), { ...this.options(), workIds: this.workIds() }),
   );
+  protected readonly covered = computed(() => this.coveredWorks().length);
+  /** every fandom among those fics, ticked unless left out before - for "Make a list for each fandom" */
+  protected readonly fandoms = computed(() => {
+    const skipped = this.options().skipFandoms;
+    return fandomsAmong(this.coveredWorks()).map((f) => ({ ...f, ticked: !skipped.some((s) => sameListName(s, f.name)) }));
+  });
+  protected readonly fandomsTicked = computed(() => this.fandoms().filter((f) => f.ticked).length);
   /** the creation order matters only when more than a day's worth of fic pages could be wanted */
   protected readonly asksOrder = computed(() => this.options().create && (!this.workIds() || this.ticked() > DAILY_NEW_BOOKS));
   protected readonly runGoing = computed(() => this.jobs.activeRuns().length > 0);
@@ -174,6 +240,19 @@ export class HardcoverDialog {
     else void this.start();
   }
 
+
+  /** a fandom ticked or unticked for a list of its own - remembered for next time */
+  protected tickFandom(name: string, ticked: boolean): void {
+    const rest = this.options().skipFandoms.filter((s) => !sameListName(s, name));
+    this.set('skipFandoms', ticked ? rest : [...rest, name]);
+  }
+
+  protected tickAllFandoms(ticked: boolean): void {
+    const shown = this.fandoms().map((f) => f.name);
+    const rest = this.options().skipFandoms.filter((s) => !shown.some((name) => sameListName(s, name)));
+    this.set('skipFandoms', ticked ? rest : [...rest, ...shown]);
+  }
+
   protected back(): void {
     this.page.update((n) => Math.max(1, n - 1));
   }
@@ -187,6 +266,11 @@ export class HardcoverDialog {
 
   protected setPrivacy(key: 'entryPrivacy' | 'journalPrivacy' | 'listPrivacy', value: string): void {
     this.set(key, Number(value) as Privacy);
+  }
+
+  protected setStatus(value: string): void {
+    const status = Number(value) as ReadingStatus;
+    if (READING_STATUSES.some((s) => s.id === status)) this.set('status', status);
   }
 
   protected setOrder(value: string): void {
@@ -236,6 +320,8 @@ export class HardcoverDialog {
     this.visit.note(`Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : options.scope})`);
     try {
       api = this.api();
+      // a refusal during the account check is said too; the sync takes it over from here
+      api.onFailure = say;
       // checked at every sync, not only at sign-in
       const account = await this.session.checkAccount(api);
       if (!account.allowed) {

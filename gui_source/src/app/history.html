@@ -297,6 +297,7 @@
             <dd class="hardcover-summary">
               {{ hc.considered | number }} {{ hc.considered === 1 ? 'fic' : 'fics' }} looked at,
               {{ hc.unchanged | number }} unchanged since the last sync,
+              @if (hc.skipped?.length) { {{ hc.skipped!.length | number }} skipped (already in your Hardcover), }
               {{ hc.requests | number }} {{ hc.requests === 1 ? 'request' : 'requests' }} sent to Hardcover
               @if (hc.limitReached) { &middot; the daily limit for new books was reached }
             </dd>

@@ -37,6 +37,15 @@ export const DEFAULT_FILING: Filing = { literary_type_id: 1, reading_format_id: 
 /** how many of Hardcover's fan fiction books are looked at to see how fan fiction is filed */
 const FILING_SAMPLE = 50;
 const STATUS_READ = 3;
+export type ReadingStatus = 1 | 2 | 3 | 4 | 5;
+/** the statuses a sync can set every fic to - Hardcover's own, in its order */
+export const READING_STATUSES: { id: ReadingStatus; label: string }[] = [
+  { id: 1, label: 'Want to Read' },
+  { id: 2, label: 'Currently Reading' },
+  { id: 3, label: 'Read' },
+  { id: 4, label: 'Paused' },
+  { id: 5, label: 'Did Not Finish' },
+];
 /** fields per request, below Hardcover's burst so a request is never refused for its size */
 const BATCH = 8;
 const LOOKUP_CHUNK = 50;
@@ -55,6 +64,25 @@ export type CreateOrder = 'recs-rated-newest' | 'newest' | 'oldest';
 export interface SyncOptions {
   /** recs only, or every fic - not asked when syncing ticked works */
   scope: 'recs' | 'all';
+  /**
+   * leave out every fic already on the reader's Hardcover profile - a status in their library or any
+   * reading journal entry for its book - rather than updating it; off to begin with
+   */
+  onlyNew: boolean;
+  /**
+   * no new tags on the book of a fic already on the profile before this sync - its tags left as
+   * they were. Off to begin with
+   */
+  keepBookTags: boolean;
+  /** no new tags on the journal entry of a fic already on the profile before this sync - off to begin with */
+  keepJournalTags: boolean;
+  /** `rec` on the journal entry of a recommended bookmark - on to begin with, as it always was */
+  journalRecTag: boolean;
+  /** `rec` on the book of a recommended bookmark - off to begin with */
+  bookRecTag: boolean;
+  /** the tag a recommended bookmark gets on its journal entry / its book - `rec` to begin with, kept in this browser */
+  journalRecName: string;
+  bookRecName: string;
   /** the works ticked on the Works tab, by work number; null for the whole index */
   workIds: string[] | null;
   /** whether every synced fic goes on a list, and its name - kept when unticked, so ticking again brings it back */
@@ -65,24 +93,55 @@ export interface SyncOptions {
   recList: string;
   fandomLists: boolean;
   /**
+   * the fandoms unticked under "Make a list for each fandom", by name - kept in this browser, so a
+   * fandom left out once stays out next time, and one not seen before starts ticked
+   */
+  skipFandoms: string[];
+  /**
    * whether each fic gets a reading journal entry - the bookmark comment as its text, tagged with
    * its fandoms and rec - or is only marked Read, the comment then in the entry's private notes
    */
   journal: boolean;
   /** the bookmark comment as the journal entry's text - on to begin with */
   journalComment: boolean;
+  /** which of the fic's own AO3 tags go on its journal entry - fandoms on to begin with, as they always went */
+  /** whether any of the fic's own AO3 tags go on its journal entry - its kinds below only count while on */
+  journalAo3Tags: boolean;
+  journalFandoms: boolean;
+  journalRelationships: boolean;
+  journalCharacters: boolean;
+  journalAdditional: boolean;
+  /** its rating and category, like Explicit and M/M */
+  journalRating: boolean;
   /**
-   * a journal entry for every fic, even one with nothing to put in it; otherwise only a fic with a
-   * comment to write, or bookmark tags to copy that are not a rating or rec, gets one
+   * tags of the reader's own, typed comma separated, on every journal entry this sync makes or
+   * updates - off to begin with. Kept under its old name, from when it was one tag
    */
-  emptyJournal: boolean;
-  /** the bookmark comment in the library entry's private notes too - off to begin with */
-  notesComment: boolean;
-  /** one tag on every journal note this sync writes, and its text - off to begin with */
   useEntryTag: boolean;
   entryTag: string;
+  /** the status every fic in the sync is set to in the library - Read to begin with */
+  status: ReadingStatus;
   rate: boolean;
   bookmarkTags: boolean;
+  /**
+   * which of the fic's own AO3 tags go on its Hardcover book as the account's tags (Genres, Moods &
+   * Tags > Tags) - all off to begin with, as book tags are public
+   */
+  /** whether any of the fic's own AO3 tags go on its book - its kinds below only count while on */
+  bookAo3Tags: boolean;
+  bookFandoms: boolean;
+  bookRelationships: boolean;
+  bookCharacters: boolean;
+  bookAdditional: boolean;
+  /** its rating and category, like Explicit and M/M */
+  bookRating: boolean;
+  /** the fic's AO3 archive warnings as the book's Content Warnings - on to begin with */
+  bookWarnings: boolean;
+  /** the reader's bookmark tags on the book too, rating tags and rec aside - off to begin with */
+  bookBookmarkTags: boolean;
+  /** tags of the reader's own, typed comma separated, on every book this sync tags - off to begin with */
+  useBookTags: boolean;
+  bookCustomTags: string;
   create: boolean;
   createOrder: CreateOrder;
   entryPrivacy: Privacy;
@@ -93,20 +152,43 @@ export interface SyncOptions {
 
 export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   scope: 'all',
+  onlyNew: false,
+  keepBookTags: false,
+  keepJournalTags: false,
+  journalRecTag: true,
+  bookRecTag: false,
+  journalRecName: 'rec',
+  bookRecName: 'rec',
   workIds: null,
   useMainList: true,
   mainList: 'Fanfiction',
   useRecList: true,
   recList: 'Fanfiction recs',
   fandomLists: false,
+  skipFandoms: [],
   journal: true,
   journalComment: true,
-  emptyJournal: false,
-  notesComment: false,
+  journalAo3Tags: true,
+  journalFandoms: true,
+  journalRelationships: false,
+  journalCharacters: false,
+  journalAdditional: false,
+  journalRating: false,
   useEntryTag: false,
-  entryTag: 'fic',
+  entryTag: '',
   rate: true,
+  status: STATUS_READ,
   bookmarkTags: false,
+  bookAo3Tags: false,
+  bookFandoms: false,
+  bookRelationships: false,
+  bookCharacters: false,
+  bookAdditional: false,
+  bookRating: false,
+  bookWarnings: true,
+  bookBookmarkTags: false,
+  useBookTags: false,
+  bookCustomTags: '',
   create: true,
   createOrder: 'recs-rated-newest',
   entryPrivacy: 3,
@@ -135,6 +217,9 @@ export interface SyncResult {
   finished: boolean;
   considered: number;
   unchanged: number;
+  /** fics left out because they were already on the reader's Hardcover profile (onlyNew) - absent on a file from before */
+  skipped?: number;
+  skippedIds?: string[];
   made: number;
   updated: number;
   booksMade: number;
@@ -319,44 +404,162 @@ export function filingFrom(
   };
 }
 
+/** a tag as Hardcover takes it on a book: its name, its category (Genre, Mood, Tag...) and whether it spoils */
+interface BookTag {
+  tag: string;
+  category: string;
+  spoiler: boolean;
+}
+
 export interface Payload {
   rating: number | null;
   ratingConflict: boolean;
-  /** the comment for the entry's private notes; null leaves them as they are */
-  notes: string | null;
   /** the journal entry's text; null for no journal entry */
   entry: string | null;
   tags: string[];
   lists: string[];
+  /** the fic's own tags for its Hardcover book; null when not asked for */
+  bookTags: string[] | null;
+  /** its AO3 archive warnings, for the book's Content Warnings - empty when not asked for, or none apply */
+  bookWarnings: string[];
+  /**
+   * the tags that are the reader's own bookmark tags, and none of the fic's AO3 tags or the
+   * reader's custom ones - sent as spoilers wherever they go; every other tag never is
+   */
+  spoilers: string[];
+}
+
+/** whether a tag goes up as a spoiler: only the reader's own bookmark tags do */
+export function isSpoiler(payload: Pick<Payload, 'spoilers'>, tag: string): boolean {
+  return (payload.spoilers ?? []).some((s) => norm(s) === norm(tag));
+}
+
+/** how a status is said in a sync's line - `read` as it always was */
+function statusWord(status: ReadingStatus): string {
+  return status === STATUS_READ ? 'read' : (READING_STATUSES.find((s) => s.id === status)?.label.toLowerCase() ?? 'status');
+}
+
+/** each tag once, case and spacing aside, in the order given */
+function sameOnce(tags: string[]): string[] {
+  const seen = new Set<string>();
+  return tags.map((tag) => tag.trim()).filter((tag) => tag && !seen.has(norm(tag)) && !!seen.add(norm(tag)));
+}
+
+/** which kinds of a fic's own AO3 tags to take */
+export interface FicTagKinds {
+  fandoms: boolean;
+  relationships: boolean;
+  characters: boolean;
+  additional: boolean;
+  /** the rating and category, like Explicit and M/M */
+  rating: boolean;
+}
+
+export const EVERY_FIC_TAG: FicTagKinds = { fandoms: true, relationships: true, characters: true, additional: true, rating: true };
+
+/**
+ * a fic's own AO3 tags of the kinds asked for, in AO3's order: rating and category, fandoms,
+ * relationships, characters, then additional tags - each once
+ */
+export function ficTagsOf(work: Bookmark, kinds: FicTagKinds = { ...EVERY_FIC_TAG, rating: false }): string[] {
+  const t = work.tags;
+  const all = [
+    ...(kinds.rating ? [t?.rating ?? '', ...(t?.categories ?? [])] : []),
+    ...(kinds.fandoms ? (work.fandoms ?? []) : []),
+    ...(kinds.relationships ? (t?.relationships ?? []) : []),
+    ...(kinds.characters ? (t?.characters ?? []) : []),
+    ...(kinds.additional ? (t?.additional ?? []) : []),
+  ];
+  return sameOnce(all);
+}
+
+/** the kinds of AO3 tag chosen for the book, or for the journal entry */
+const NO_KINDS: FicTagKinds = { fandoms: false, relationships: false, characters: false, additional: false, rating: false };
+
+export function bookKinds(o: SyncOptions): FicTagKinds {
+  if (!o.bookAo3Tags) return NO_KINDS;
+  return { fandoms: o.bookFandoms, relationships: o.bookRelationships, characters: o.bookCharacters, additional: o.bookAdditional, rating: o.bookRating };
+}
+
+export function journalKinds(o: SyncOptions): FicTagKinds {
+  if (o.journalAo3Tags === false) return NO_KINDS;
+  return {
+    fandoms: o.journalFandoms !== false,
+    relationships: o.journalRelationships,
+    characters: o.journalCharacters,
+    additional: o.journalAdditional,
+    rating: o.journalRating,
+  };
+}
+
+/** whether any kind is chosen */
+export function anyKind(kinds: FicTagKinds): boolean {
+  return Object.values(kinds).some(Boolean);
+}
+
+/** the tag for a recommended bookmark, as typed - `rec` when never set, none when emptied */
+function recTag(name: string | undefined): string[] {
+  const tag = (name ?? 'rec').trim();
+  return tag ? [tag] : [];
+}
+
+/** tags typed comma separated, each once */
+export function typedTags(text: string): string[] {
+  return sameOnce((text ?? '').split(','));
 }
 
 export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   const rated = options.rate ? ratingFromTags(work.bookmark_tags ?? []) : null;
-  const own = options.useEntryTag ? options.entryTag.trim() : '';
-  const tags = [...(own ? [own] : []), ...(work.fandoms ?? [])];
-  if (work.bookmark_rec) tags.push('rec');
-  // the reader's own tags to copy: a rating and rec are said elsewhere, so they count for nothing
-  const ownTags = options.bookmarkTags
-    ? (work.bookmark_tags ?? []).filter((t) => !isRatingTag(t) && t.trim() && t.trim().toLowerCase() !== 'rec')
-    : [];
-  tags.push(...ownTags);
+  // the reader's own bookmark tags: a rating and rec are said elsewhere, so they are never copied
+  const bookmarked = (work.bookmark_tags ?? []).filter((t) => !isRatingTag(t) && t.trim() && t.trim().toLowerCase() !== 'rec');
+  const journalTags = journalKinds(options);
+  const book = bookKinds(options);
+  // what the reader chose to put on a journal entry - any of it makes the fic one
+  const custom = options.useEntryTag ? typedTags(options.entryTag) : [];
+  const chosen = [...ficTagsOf(work, { ...journalTags, fandoms: false }), ...(options.bookmarkTags ? bookmarked : [])];
+  // fandoms and rec go on every entry made, when chosen, but never make one on their own
+  const tags = [...custom, ...(journalTags.fandoms ? (work.fandoms ?? []) : []), ...(work.bookmark_rec && options.journalRecTag !== false ? recTag(options.journalRecName) : []), ...chosen];
   const lists: string[] = [];
   if (options.useMainList && options.mainList.trim()) lists.push(options.mainList.trim());
-  if (options.fandomLists) lists.push(...(work.fandoms ?? []));
+  if (options.fandomLists) {
+    const skipped = new Set((options.skipFandoms ?? []).map(norm));
+    lists.push(...(work.fandoms ?? []).filter((fandom) => !skipped.has(norm(fandom))));
+  }
   if (work.bookmark_rec && options.useRecList && options.recList.trim()) lists.push(options.recList.trim());
-  // the comment is the journal entry's text - the summary already went up with the fic's book -
-  // and/or the library entry's private notes, as asked
+  // the comment is the journal entry's text - the summary already went up with the fic's book
   const comment = plainText(work.bookmark_notes ?? '');
   const text = options.journalComment ? comment : '';
-  // a journal entry only for a fic with something of the reader's to put in it, unless asked for always
-  const journal = options.journal && (options.emptyJournal || !!text.trim() || ownTags.length > 0);
+  // a journal entry only for a fic with something chosen to put in it
+  const journal = options.journal && (!!text.trim() || chosen.length > 0 || custom.length > 0);
+  const onBook = [
+    ...ficTagsOf(work, book),
+    ...(options.bookBookmarkTags ? bookmarked : []),
+    ...(options.useBookTags ? typedTags(options.bookCustomTags) : []),
+    ...(options.bookRecTag && work.bookmark_rec ? recTag(options.bookRecName) : []),
+  ];
+  // a bookmark tag that is also one of the fic's AO3 tags, or a tag the reader typed, is not a spoiler
+  const notSpoilers = new Set(
+    [
+      ...ficTagsOf(work, EVERY_FIC_TAG),
+      ...typedTags(options.entryTag),
+      ...typedTags(options.bookCustomTags),
+      ...recTag(options.journalRecName),
+      ...recTag(options.bookRecName),
+    ].map(norm),
+  );
+  // "No Archive Warnings Apply" says there is none to give
+  const warnings = options.bookWarnings ? sameOnce(work.warnings ?? []).filter((w) => !/^no archive warnings/i.test(w)) : [];
   return {
+    bookWarnings: warnings,
+    spoilers: sameOnce(bookmarked).filter((tag) => !notSpoilers.has(norm(tag))),
     rating: typeof rated === 'number' ? rated : null,
     ratingConflict: rated === 'conflict',
-    notes: options.notesComment ? comment : null,
     entry: journal ? text : null,
-    tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
+    // each tag once, case aside - Hardcover would read Fluff and fluff as the one tag
+    tags: sameOnce(tags),
     lists: [...new Set(lists)],
+    // the book's tags, as chosen on the Library entries page; null when none of them is asked for
+    bookTags: anyKind(book) || warnings.length > 0 || options.bookBookmarkTags || options.useBookTags || options.bookRecTag ? sameOnce(onBook) : null,
   };
 }
 
@@ -371,13 +574,45 @@ export function fingerprint(value: unknown): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+/** whether fics already on the profile keep their journal entries' tags as they were */
+function keepsJournalTags(options: SyncOptions): boolean {
+  return !!options.keepJournalTags && !options.onlyNew;
+}
+
+/** whether fics already on the profile keep their books' tags as they were */
+function keepsBookTags(options: SyncOptions): boolean {
+  return !!options.keepBookTags && !options.onlyNew;
+}
+
+/** the spoilers among some tags, only when there are any - so a print with none is what it always was */
+function spoilerMarks(payload: Payload, tags: string[]): string[][] {
+  const marked = tags.filter((tag) => isSpoiler(payload, tag));
+  return marked.length ? [marked] : [];
+}
+
+/** what the book's tags print as: as they always did, plus spoiler marks and warnings only when there are any */
+function bookPrint(payload: Payload): unknown {
+  const tags = payload.bookTags ?? [];
+  const extra = [...spoilerMarks(payload, tags), ...((payload.bookWarnings ?? []).length ? [{ warnings: payload.bookWarnings }] : [])];
+  return extra.length ? [tags, ...extra] : tags;
+}
+
 function fieldPrints(payload: Payload, options: SyncOptions): Record<string, string> {
   return {
     rating: fingerprint(payload.rating),
-    notes: fingerprint(payload.notes),
+    // private notes were taken out (Hardcover shows them nowhere); kept as they always printed when
+    // unasked, so a fic synced before is not sent again for it
+    notes: fingerprint(null),
     privacy: fingerprint(options.entryPrivacy),
-    journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags, options.journalPrivacy]),
+    journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags, options.journalPrivacy, ...spoilerMarks(payload, payload.tags)]),
     lists: fingerprint([payload.lists, options.listPrivacy]),
+    // only when asked for: a new key would change every fic's fingerprint and send them all again
+    ...(payload.bookTags === null ? {} : { ficTags: fingerprint(bookPrint(payload)) }),
+    // Read, as every sync before the choice was, adds nothing - or every fic would be sent again
+    ...((options.status ?? STATUS_READ) === STATUS_READ ? {} : { status: fingerprint(options.status) }),
+    // tags held back from fics already on the profile: turning that off again looks at every fic once more
+    ...(keepsJournalTags(options) ? { heldJournalTags: 'held' } : {}),
+    ...(keepsBookTags(options) ? { heldBookTags: 'held' } : {}),
   };
 }
 
@@ -397,6 +632,23 @@ export function worksToSync(works: Iterable<Bookmark>, options: SyncOptions): Bo
       !work.error &&
       (ticked ? ticked.has(work.id) : options.scope === 'all' || work.bookmark_rec),
   );
+}
+
+/** every fandom among the fics a sync covers, with how many of them are in it - the most first */
+export function fandomsAmong(works: Bookmark[]): { name: string; count: number }[] {
+  const counts = new Map<string, { name: string; count: number }>();
+  for (const work of works)
+    for (const name of new Set((work.fandoms ?? []).map((f) => f.trim()).filter(Boolean))) {
+      const entry = counts.get(norm(name)) ?? { name, count: 0 };
+      entry.count += 1;
+      counts.set(norm(name), entry);
+    }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/** whether two list names are the one list to the sync - case and spacing aside */
+export function sameListName(a: string, b: string): boolean {
+  return norm(a) === norm(b);
 }
 
 /** the order fics are worked through: which get one of the day's new books first, and whose profile entries go in first */
@@ -494,7 +746,6 @@ interface UserBook {
   book_id: number;
   status_id: number | null;
   rating: number | null;
-  private_notes: string | null;
   privacy_setting_id: number | null;
 }
 
@@ -505,6 +756,10 @@ export class HardcoverSync {
   private file!: SyncFile;
   private filing: Filing | null = null;
   private readonly result: SyncResult;
+  /** the status every fic is set to - Read for options saved before the choice */
+  private get status(): ReadingStatus {
+    return READING_STATUSES.some((s) => s.id === this.options.status) ? this.options.status : STATUS_READ;
+  }
 
   constructor(
     private readonly api: HardcoverApi,
@@ -514,11 +769,15 @@ export class HardcoverSync {
     private readonly report: SyncReport,
     private readonly now: () => number = () => Date.now(),
   ) {
+    // every request Hardcover refused, in the sync's log with its status and what Hardcover said
+    api.onFailure = (line) => this.report.line(line);
     this.result = {
       at: new Date(now()).toISOString(),
       finished: false,
       considered: 0,
       unchanged: 0,
+      skipped: 0,
+      skippedIds: [],
       made: 0,
       updated: 0,
       booksMade: 0,
@@ -560,19 +819,31 @@ export class HardcoverSync {
         }
       }
 
+      // asked to add only what is new: a fic already on the profile is left exactly as it is
+      let found: Map<string, Found> | null = null;
+      let candidates = works;
+      if (this.options.onlyNew && works.length) {
+        found = await this.findBooks(works);
+        const there = await this.onProfile([...new Set([...found.values()].map((b) => b.id))]);
+        candidates = works.filter((w) => !(found!.has(w.id!) && there.has(found!.get(w.id!)!.id)));
+        this.result.skippedIds = works.filter((w) => !candidates.includes(w)).map((w) => w.id!);
+        this.result.skipped = this.result.skippedIds.length;
+        if (this.result.skipped) say(`${this.result.skipped} skipped (already in your Hardcover).`);
+      }
+
       // a fic whose book is known and whose data has not changed costs nothing
-      const todo = works.filter((w) => {
+      const todo = candidates.filter((w) => {
         const known = this.file.works[w.id!];
         return !known || known.sent !== fingerprint(fieldPrints(payloads.get(w.id!)!, this.options));
       });
-      this.result.unchanged = works.length - todo.length;
+      this.result.unchanged = candidates.length - todo.length;
       if (this.result.unchanged) say(`${this.result.unchanged} fics unchanged since they were last synced - passed over.`);
       if (!todo.length) {
         this.result.finished = true;
         return this.result;
       }
 
-      const books = await this.findBooks(todo);
+      const books = found ?? (await this.findBooks(todo));
       const missing = todo.filter((w) => !books.has(w.id!));
       if (missing.length) await this.makeBooks(missing, books);
 
@@ -853,10 +1124,22 @@ export class HardcoverSync {
     for (const group of chunks(works, LOOKUP_CHUNK)) {
       const ids = group.map((w) => books.get(w.id!)!.id);
       const entries = await this.userBooks(ids);
+      // asked to leave the tags of fics already on the profile: which those are, before this sync writes anything
+      const existing = this.holdsTags ? new Set([...entries.keys(), ...(await this.journaled(ids))]) : new Set<number>();
       const notes = await this.notes(group, ids);
       const listed = await this.listed(ids, [...lists.values()]);
+      const tagged = await this.bookTagsOf(
+        group.filter((w) => !(keepsBookTags(this.options) && existing.has(books.get(w.id!)!.id))),
+        books,
+        payloads,
+      );
       for (const work of group) {
-        await this.syncOne(work, books.get(work.id!)!, payloads.get(work.id!)!, entries, notes, listed, lists, batch);
+        const book = books.get(work.id!)!;
+        const there = existing.has(book.id);
+        await this.syncOne(work, book, payloads.get(work.id!)!, entries, notes, listed, lists, batch, tagged, {
+          journal: there && keepsJournalTags(this.options),
+          book: there && keepsBookTags(this.options),
+        });
       }
       await batch.flush();
       done += group.length;
@@ -893,9 +1176,36 @@ export class HardcoverSync {
     return lists;
   }
 
+  /**
+   * The books, of those given, already on the reader's Hardcover profile: a status in their library,
+   * or any reading journal entry - one request each per LOOKUP_CHUNK.
+   */
+  /** whether fics already on the profile keep their tags - never asked when they are skipped outright */
+  private get holdsTags(): boolean {
+    return keepsJournalTags(this.options) || keepsBookTags(this.options);
+  }
+
+  private async onProfile(bookIds: number[]): Promise<Set<number>> {
+    const there = new Set<number>();
+    for (const ids of chunks(bookIds, LOOKUP_CHUNK)) {
+      for (const id of (await this.userBooks(ids)).keys()) there.add(id);
+      for (const id of await this.journaled(ids)) there.add(id);
+    }
+    return there;
+  }
+
+  /** the books, of at most LOOKUP_CHUNK given, the reader has any reading journal entry for */
+  private async journaled(bookIds: number[]): Promise<Set<number>> {
+    const data = await this.api.query<{ reading_journals: { book_id: number }[] }>(
+      'query ($me: Int!, $ids: [Int!]) { reading_journals(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}, distinct_on: book_id, limit: 100) { book_id } }',
+      { me: this.account.id, ids: bookIds },
+    );
+    return new Set((data.reading_journals ?? []).map((row) => row.book_id));
+  }
+
   private async userBooks(bookIds: number[]): Promise<Map<number, UserBook>> {
     const data = await this.api.query<{ user_books: UserBook[] }>(
-      'query ($me: Int!, $ids: [Int!]) { user_books(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}) { id book_id status_id rating private_notes privacy_setting_id } }',
+      'query ($me: Int!, $ids: [Int!]) { user_books(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}) { id book_id status_id rating privacy_setting_id } }',
       { me: this.account.id, ids: bookIds },
     );
     return new Map((data.user_books ?? []).map((row) => [row.book_id, row]));
@@ -918,6 +1228,49 @@ export class HardcoverSync {
   }
 
   /** what is on the sync's lists already, so nothing is added twice */
+  /**
+   * the tags this account already gave each book whose fic tags are to be sent, so sending ours
+   * keeps them - only for the fics whose tags changed since they were last sent
+   */
+  /**
+   * the name Hardcover gives its Content Warnings tag category, read once a sync from its own list
+   * (the docs name it nowhere exactly); "Content Warning" when the list cannot be read
+   */
+  private warningCategoryRead: Promise<string> | null = null;
+  private warningCategory(): Promise<string> {
+    this.warningCategoryRead ??= this.api
+      .query<{ tag_categories: { category: string | null; slug: string | null }[] }>('query { tag_categories(limit: 50) { category slug } }', {})
+      .then((data) => {
+        const found = (data.tag_categories ?? []).find((c) => /warning/i.test(`${c.category ?? ''} ${c.slug ?? ''}`) && c.category);
+        return found?.category ?? 'Content Warning';
+      })
+      .catch(() => 'Content Warning');
+    return this.warningCategoryRead;
+  }
+
+  private async bookTagsOf(group: Bookmark[], books: Map<string, Found>, payloads: Map<string, Payload>): Promise<Map<number, BookTag[]>> {
+    const found = new Map<number, BookTag[]>();
+    const ids = group
+      .filter((w) => {
+        const tags = payloads.get(w.id!)!.bookTags;
+        return tags !== null && this.file.works[w.id!]?.fields?.['ficTags'] !== fingerprint(bookPrint(payloads.get(w.id!)!));
+      })
+      .map((w) => books.get(w.id!)!.id);
+    if (!ids.length) return found;
+    type Row = { taggable_id: number; spoiler: boolean; tag: { tag: string; tag_category: { category: string } | null } | null };
+    const data = await this.api.query<{ taggings: Row[] }>(
+      'query ($me: Int!, $ids: [bigint!]) { taggings(where: {user_id: {_eq: $me}, taggable_type: {_eq: "Book"}, taggable_id: {_in: $ids}}, limit: 1000) { taggable_id spoiler tag { tag tag_category { category } } } }',
+      { me: this.account.id, ids },
+    );
+    for (const row of data.taggings ?? []) {
+      if (!row.tag?.tag || !row.tag.tag_category?.category) continue;
+      const id = Number(row.taggable_id);
+      found.set(id, [...(found.get(id) ?? []), { tag: row.tag.tag, category: row.tag.tag_category.category, spoiler: !!row.spoiler }]);
+    }
+    for (const id of ids) if (!found.has(id)) found.set(id, []);
+    return found;
+  }
+
   private async listed(bookIds: number[], listIds: number[]): Promise<Map<string, number>> {
     const found = new Map<string, number>();
     if (!listIds.length) return found;
@@ -939,6 +1292,9 @@ export class HardcoverSync {
     listed: Map<string, number>,
     lists: Map<string, number>,
     batch: Batch,
+    tagged: Map<number, BookTag[]> = new Map(),
+    /** on the profile before this sync, and the journal entry's or the book's tags to be left as they were */
+    keep: { journal: boolean; book: boolean } = { journal: false, book: false },
   ): Promise<void> {
     const id = work.id!;
     const record = this.track(id, { book_id: book.id, slug: book.slug || this.file.works[id]?.slug || '' });
@@ -946,7 +1302,10 @@ export class HardcoverSync {
     const before = record.fields ?? {};
     // a field the bookmark has not changed since it was last sent is left as Hardcover has it,
     // so a change made by hand on Hardcover stays
-    const changedSince = (field: string) => before[field] !== prints[field];
+    // a field whose tags were held back is kept as held, so it is sent with its tags once they may be added
+    const held = (field: string) => `held:${prints[field]}`;
+    const keeping = (field: string) => (field === 'journal' ? keep.journal : field === 'ficTags' ? keep.book : false);
+    const changedSince = (field: string) => before[field] !== prints[field] && !(keeping(field) && before[field] === held(field));
     const changed: string[] = [];
     let failed = '';
     const fail = (what: string) => (error: string): void => {
@@ -960,9 +1319,8 @@ export class HardcoverSync {
       await batch.add(
         `insert_user_book(object: ${gql({
           book_id: book.id,
-          status_id: STATUS_READ,
+          status_id: this.status,
           rating: payload.rating ?? undefined,
-          private_notes: payload.notes || undefined,
           privacy_setting_id: this.options.entryPrivacy,
           // a bulk import: not posted to followers' feeds
           imported: true,
@@ -975,25 +1333,22 @@ export class HardcoverSync {
           record.user_book_id = Number(result['id']);
         },
       );
-      changed.push('read');
+      changed.push(statusWord(this.status));
       if (payload.rating !== null) changed.push('rating');
-      if (payload.notes) changed.push('notes');
     } else {
       record.user_book_id = entry.id;
       const object: Record<string, unknown> = {};
-      // never set Read again on an entry that says it: that would read as reading it twice
-      if (entry.status_id !== STATUS_READ) {
-        object['status_id'] = STATUS_READ;
-        changed.push('read');
+      // never set a status again on an entry that has it: Read twice would read as reading it twice.
+      // Read is set on any entry not Read, as it always was; another status only when it was just
+      // chosen, so moving a fic on Hardcover by hand is kept
+      const status = this.status;
+      if (entry.status_id !== status && (status === STATUS_READ || changedSince('status'))) {
+        object['status_id'] = status;
+        changed.push(statusWord(status));
       }
       if (changedSince('rating') && payload.rating !== null && Number(entry.rating) !== payload.rating) {
         object['rating'] = payload.rating;
         changed.push('rating');
-      }
-      // null: the comment is not asked for there, and the private notes are the reader's to keep
-      if (payload.notes !== null && changedSince('notes') && (entry.private_notes ?? '') !== payload.notes) {
-        object['private_notes'] = payload.notes;
-        changed.push('notes');
       }
       if (changedSince('privacy') && entry.privacy_setting_id !== this.options.entryPrivacy) {
         object['privacy_setting_id'] = this.options.entryPrivacy;
@@ -1009,7 +1364,8 @@ export class HardcoverSync {
     // the note: the sync's own, written once and updated in place - and never taken away when
     // journal entries are turned off; it is only no longer written
     const noteId = record.journal_id ?? notes.get(book.id);
-    const tags = payload.tags.map((tag) => ({ tag, category: 'Tag', spoiler: false }));
+    // a fic whose tags are left as they were: a new note carries none, and the sync's own note keeps its own
+    const tags = keep.journal ? [] : payload.tags.map((tag) => ({ tag, category: 'Tag', spoiler: isSpoiler(payload, tag) }));
     if (payload.entry === null) {
       if (noteId) record.journal_id = noteId;
     } else if (!noteId) {
@@ -1035,10 +1391,44 @@ export class HardcoverSync {
       record.journal_id = noteId;
       if (changedSince('journal')) {
         await batch.add(
-          `update_reading_journal(id: ${noteId}, object: ${gql({ entry: payload.entry, tags, privacy_setting_id: this.options.journalPrivacy })}) { id errors }`,
+          `update_reading_journal(id: ${noteId}, object: ${gql(
+            keep.journal
+              ? { entry: payload.entry, privacy_setting_id: this.options.journalPrivacy }
+              : { entry: payload.entry, tags, privacy_setting_id: this.options.journalPrivacy },
+          )}) { id errors }`,
           (_result, error) => fail('journal note')(error),
         );
         changed.push('note');
+      }
+    }
+
+    // the fic's own tags on its book: ours added to whatever this account tagged it with already,
+    // since sending tags sets the account's tags on the book - never taken away when turned off
+    if (payload.bookTags !== null && !keep.book && changedSince('ficTags') && tagged.has(book.id)) {
+      // a tag of ours already there takes our spoiler mark: bookmark tags always spoilers, the rest never
+      const ours = new Set(payload.bookTags.map(norm));
+      let remarked = false;
+      const kept = tagged.get(book.id)!.map((t) => {
+        if (norm(t.category) !== 'tag' || !ours.has(norm(t.tag))) return t;
+        const spoiler = isSpoiler(payload, t.tag);
+        if (spoiler !== t.spoiler) remarked = true;
+        return { ...t, spoiler };
+      });
+      const have = new Set(kept.map((t) => `${norm(t.category)}:${norm(t.tag)}`));
+      const added = payload.bookTags.filter((tag) => !have.has(`tag:${norm(tag)}`));
+      // the archive warnings go under Content Warnings, in whatever Hardcover calls that category
+      const warningCategory = payload.bookWarnings.length ? await this.warningCategory() : '';
+      const warned = payload.bookWarnings.filter((w) => !have.has(`${norm(warningCategory)}:${norm(w)}`));
+      if (added.length || warned.length || remarked) {
+        const tags = [
+          ...kept,
+          ...added.map((tag) => ({ tag, category: 'Tag', spoiler: isSpoiler(payload, tag) })),
+          ...warned.map((tag) => ({ tag, category: warningCategory, spoiler: false })),
+        ];
+        await batch.add(`upsert_tags(id: ${book.id}, type: "Book", tags: ${gql(tags)}) { tags { tag } }`, (_result, error) =>
+          fail('book tags')(error),
+        );
+        changed.push('tags');
       }
     }
 
@@ -1076,7 +1466,12 @@ export class HardcoverSync {
       this.fail(work, failed);
       return;
     }
-    record.fields = prints;
+    // what was sent, as it was sent: tags held back are marked so, and go up once new tags may be added
+    record.fields = {
+      ...prints,
+      ...(keep.journal ? { journal: held('journal') } : {}),
+      ...(keep.book && prints['ficTags'] ? { ficTags: held('ficTags') } : {}),
+    };
     record.sent = fingerprint(prints);
     if (changed.length) {
       record.syncs = [...(record.syncs ?? []), { at: new Date(this.now()).toISOString(), did: made ? 'made' : 'updated', changed }];

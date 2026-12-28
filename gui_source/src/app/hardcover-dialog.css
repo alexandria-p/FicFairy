@@ -283,7 +283,7 @@ fieldset label.held-choice {
 
 /* how the sync works, folded away under the options */
 .how-it-works {
-  margin-top: 16px;
+  margin-top: 22px;
   border-top: 1px solid var(--border);
   padding-top: 12px;
 }
@@ -345,4 +345,23 @@ fieldset label.held-choice {
   font-weight: 700;
   cursor: help;
   vertical-align: middle;
+}
+
+.fandom-picker .fandom-actions {
+  display: flex;
+  gap: 12px;
+  margin: 4px 0;
+}
+
+.fandoms,
+.fandoms .count {
+  color: var(--text-dim);
+}
+
+
+/* a divider sets it apart from the tag boxes above it */
+fieldset label.keep-tags {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }

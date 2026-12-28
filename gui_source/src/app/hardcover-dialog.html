@@ -67,6 +67,23 @@
               }
             </fieldset>
             <fieldset>
+              <legend>Fics already on your Hardcover</legend>
+              <label>
+                <input type="radio" name="onlyNew" value="all" [checked]="!options().onlyNew" (change)="set('onlyNew', false)" />
+                Add or update every fic in this sync on your Hardcover profile
+              </label>
+              <label>
+                <input type="radio" name="onlyNew" value="new" [checked]="options().onlyNew" (change)="set('onlyNew', true)" />
+                Only add the fics in this sync that aren't on your Hardcover profile yet
+              </label>
+              @if (options().onlyNew) {
+                <p class="hint nested">
+                  A fic counts as already there when it has a status in your Hardcover library or any reading journal
+                  entry. Those fics are skipped and left exactly as they are.
+                </p>
+              }
+            </fieldset>
+            <fieldset>
               <legend>Fics not on Hardcover</legend>
               <label class="with-box">
                 <input type="checkbox" name="create" [checked]="options().create" (change)="set('create', $any($event.target).checked)" />
@@ -89,20 +106,20 @@
               @case (2) {
             <fieldset>
               <legend>Library entries</legend>
-              <p class="hint">Each fic goes into your Hardcover library as <strong>Read</strong>.</p>
-              <label class="with-box">
-                <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
-                Rate from bookmark tags
+              <label class="row">
+                Status for every fic in this sync
+                <select name="status" (change)="setStatus($any($event.target).value)">
+                  @for (choice of statuses; track choice.id) {
+                    <option [value]="choice.id" [selected]="options().status === choice.id">{{ choice.label }}</option>
+                  }
+                </select>
               </label>
               <p class="hint nested">
-                A tag like <code>4</code>, <code>4.5</code>, <code>4 star</code>, <code>4 stars</code> or <code>⭐️⭐️⭐️⭐️</code> sets the
-                fic's star rating in your library.
+                Each fic goes into your Hardcover library as <strong>{{ statusLabel() }}</strong>.
+                @if (options().status !== 3) {
+                  A fic already in your library is moved to it; syncing again does not move it back if you change it on Hardcover.
+                }
               </p>
-              <label class="with-box">
-                <input type="checkbox" name="notesComment" [checked]="options().notesComment" (change)="set('notesComment', $any($event.target).checked)" />
-                Add the bookmark comment to the library entry's private notes
-              </label>
-              <p class="hint nested">Only you can see private notes. Notes you already wrote there are replaced.</p>
               <label class="row">
                 Who can see your library entries
                 <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">
@@ -111,6 +128,79 @@
                   }
                 </select>
               </label>
+              <label class="with-box">
+                <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
+                Rate from bookmark tags
+              </label>
+              <p class="hint nested">
+                A tag like <code>4</code>, <code>4.5</code>, <code>4 star</code>, <code>4 stars</code> or <code>⭐️⭐️⭐️⭐️</code> sets the
+                fic's star rating in your library.
+              </p>
+              <p class="hint">Tags for each fic's book on Hardcover (<em>Genres, Moods &amp; Tags</em>, under <em>Tags</em>, as yours):</p>
+              <label class="with-box">
+                <input type="checkbox" name="bookAo3Tags" [checked]="options().bookAo3Tags" (change)="set('bookAo3Tags', $any($event.target).checked)" />
+                Add the fic's own AO3 tags
+              </label>
+              @if (options().bookAo3Tags) {
+                <div class="nested ao3-tags">
+                  <label class="with-box">
+                    <input type="checkbox" name="bookFandoms" [checked]="options().bookFandoms" (change)="set('bookFandoms', $any($event.target).checked)" />
+                    Add fandoms as tags
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookRelationships" [checked]="options().bookRelationships" (change)="set('bookRelationships', $any($event.target).checked)" />
+                    Add relationships as tags
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookCharacters" [checked]="options().bookCharacters" (change)="set('bookCharacters', $any($event.target).checked)" />
+                    Add characters as tags
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookAdditional" [checked]="options().bookAdditional" (change)="set('bookAdditional', $any($event.target).checked)" />
+                    Add any additional freeform tags
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookRating" [checked]="options().bookRating" (change)="set('bookRating', $any($event.target).checked)" />
+                    Add rating and category (Explicit, M/M etc) as tags
+                  </label>
+                </div>
+              }
+              <label class="with-box">
+                <input type="checkbox" name="bookBookmarkTags" [checked]="options().bookBookmarkTags" (change)="set('bookBookmarkTags', $any($event.target).checked)" />
+                Add your bookmark tags (if any)
+              </label>
+              <label class="with-box">
+                <input type="checkbox" name="useBookTags" [checked]="options().useBookTags" (change)="set('useBookTags', $any($event.target).checked)" />
+                Add custom tags for every fic that is created/updated in this sync
+              </label>
+              @if (options().useBookTags) {
+                <input class="text nested" type="text" name="bookCustomTags" aria-label="Custom tags for every book, comma separated" placeholder="Comma separated, like: fanfic, ao3" [value]="options().bookCustomTags" (change)="set('bookCustomTags', $any($event.target).value)" />
+              }
+              <label class="with-box">
+                <input type="checkbox" name="bookRecTag" [checked]="options().bookRecTag" (change)="set('bookRecTag', $any($event.target).checked)" />
+                Add a tag for recommended bookmarks
+              </label>
+              @if (options().bookRecTag) {
+                <input class="text nested" type="text" name="bookRecName" aria-label="Tag for a recommended bookmark's book" [value]="options().bookRecName" (change)="set('bookRecName', $any($event.target).value.trim() || 'rec')" />
+              }
+              <label class="with-box">
+                <input type="checkbox" name="bookWarnings" [checked]="options().bookWarnings" (change)="set('bookWarnings', $any($event.target).checked)" />
+                Add AO3 archive warnings to Content Warnings (if any)
+              </label>
+              <p class="hint nested">Under <em>Content Warnings</em> on the book, not <em>Tags</em>. <em>No Archive Warnings Apply</em> is left out.</p>
+              @if (!options().onlyNew) {
+                <label class="with-box keep-tags">
+                  <input type="checkbox" name="keepBookTags" [checked]="options().keepBookTags" (change)="set('keepBookTags', $any($event.target).checked)" />
+                  Don't add new tags to any existing library entry
+                </label>
+                @if (options().keepBookTags) {
+                  <p class="hint nested keep-book-hint">
+                    A fic already in your Hardcover profile - with a status in your library, or any reading journal entry - keeps
+                    its book's tags exactly as they are. Fics new to your profile still get them, and if you untick this later the
+                    next sync adds the tags held back.
+                  </p>
+                }
+              }
             </fieldset>
               }
               @case (3) {
@@ -130,28 +220,6 @@
                     <input type="checkbox" name="journalComment" [checked]="options().journalComment" (change)="set('journalComment', $any($event.target).checked)" />
                     Add the bookmark comment to the journal entry
                   </label>
-                  <label class="with-box">
-                    <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
-                    Copy each fic's bookmark tags onto its journal entry
-                  </label>
-                  <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>, each fic its own. Rating tags are left out.</p>
-                  <label class="with-box">
-                    <input type="checkbox" name="useEntryTag" [checked]="options().useEntryTag" (change)="set('useEntryTag', $any($event.target).checked)" />
-                    Add the same tag to every journal entry
-                  </label>
-                  <p class="hint nested">One tag on all of them, so you can find every fic this sync logged.</p>
-                  @if (options().useEntryTag) {
-                    <input class="text nested" type="text" name="entryTag" aria-label="Tag for every journal entry" [value]="options().entryTag" (change)="set('entryTag', $any($event.target).value.trim() || 'fic')" />
-                  }
-                  <label class="with-box">
-                    <input type="checkbox" name="emptyJournal" [checked]="options().emptyJournal" (change)="set('emptyJournal', $any($event.target).checked)" />
-                    Make a journal entry even for a fic with no comment or tags
-                  </label>
-                  <p class="hint nested">
-                    Otherwise a fic gets a journal entry only when it has a comment to add, or bookmark tags to copy
-                    other than a rating or <code>rec</code>. Fandoms, <code>rec</code> and the same-on-every-entry tag
-                    are still added to every entry that is made.
-                  </p>
                   <label class="row">
                     Who can see your journal entries
                     <select name="journalPrivacy" (change)="setPrivacy('journalPrivacy', $any($event.target).value)">
@@ -162,6 +230,65 @@
                   </label>
                   @if (options().journalPrivacy !== 3) {
                     <p class="hint nested">Your bookmark comment and the tags on each entry can then be seen by others on Hardcover.</p>
+                  }
+                  <label class="with-box">
+                    <input type="checkbox" name="journalAo3Tags" [checked]="options().journalAo3Tags" (change)="set('journalAo3Tags', $any($event.target).checked)" />
+                    Add the fic's own AO3 tags
+                  </label>
+                  @if (options().journalAo3Tags) {
+                    <div class="nested ao3-tags">
+                      <label class="with-box">
+                        <input type="checkbox" name="journalFandoms" [checked]="options().journalFandoms" (change)="set('journalFandoms', $any($event.target).checked)" />
+                        Add fandoms as tags
+                      </label>
+                      <label class="with-box">
+                        <input type="checkbox" name="journalRelationships" [checked]="options().journalRelationships" (change)="set('journalRelationships', $any($event.target).checked)" />
+                        Add relationships as tags
+                      </label>
+                      <label class="with-box">
+                        <input type="checkbox" name="journalCharacters" [checked]="options().journalCharacters" (change)="set('journalCharacters', $any($event.target).checked)" />
+                        Add characters as tags
+                      </label>
+                      <label class="with-box">
+                        <input type="checkbox" name="journalAdditional" [checked]="options().journalAdditional" (change)="set('journalAdditional', $any($event.target).checked)" />
+                        Add any additional freeform tags
+                      </label>
+                      <label class="with-box">
+                        <input type="checkbox" name="journalRating" [checked]="options().journalRating" (change)="set('journalRating', $any($event.target).checked)" />
+                        Add rating and category (Explicit, M/M etc) as tags
+                      </label>
+                    </div>
+                  }
+                  <label class="with-box">
+                    <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
+                    Add your bookmark tags (if any)
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="useEntryTag" [checked]="options().useEntryTag" (change)="set('useEntryTag', $any($event.target).checked)" />
+                    Add custom tags for every fic that is created/updated in this sync
+                  </label>
+                  @if (options().useEntryTag) {
+                    <input class="text nested" type="text" name="entryTag" aria-label="Custom tags for every journal entry, comma separated" placeholder="Comma separated, like: fanfic, ao3" [value]="options().entryTag" (change)="set('entryTag', $any($event.target).value)" />
+                  }
+                  <label class="with-box">
+                    <input type="checkbox" name="journalRecTag" [checked]="options().journalRecTag" (change)="set('journalRecTag', $any($event.target).checked)" />
+                    Add a tag for recommended bookmarks
+                  </label>
+                  @if (options().journalRecTag) {
+                    <input class="text nested" type="text" name="journalRecName" aria-label="Tag for a recommended bookmark's journal entry" [value]="options().journalRecName" (change)="set('journalRecName', $any($event.target).value.trim() || 'rec')" />
+                  }
+                  @if (!options().onlyNew) {
+                    <label class="with-box keep-tags">
+                      <input type="checkbox" name="keepJournalTags" [checked]="options().keepJournalTags" (change)="set('keepJournalTags', $any($event.target).checked)" />
+                      Don't add new tags to any existing journal entry
+                    </label>
+                    @if (options().keepJournalTags) {
+                      <p class="hint nested keep-journal-hint">
+                        A fic already in your Hardcover profile - with a status in your library, or any reading journal entry - keeps
+                        its journal entry's tags exactly as they are: its text is still brought up to date. Fics new to your profile
+                        still get them, and if you untick this later the next sync adds the tags held back.
+                      </p>
+                    }
                   }
                 </div>
               }
@@ -190,6 +317,32 @@
                 <input type="checkbox" name="fandomLists" [checked]="options().fandomLists" (change)="set('fandomLists', $any($event.target).checked)" />
                 Make a list for each fandom
               </label>
+              @if (options().fandomLists) {
+                <div class="nested fandom-picker">
+                  @if (fandoms().length) {
+                    <p class="hint">
+                      {{ fandomsTicked() }} of {{ fandoms().length }} fandoms in this sync get a list. Untick a fandom to leave it
+                      out - this browser remembers it for next time.
+                    </p>
+                    <div class="fandom-actions">
+                      <button type="button" class="linklike tick-all-fandoms" (click)="tickAllFandoms(true)">Tick all</button>
+                      <button type="button" class="linklike untick-all-fandoms" (click)="tickAllFandoms(false)">Untick all</button>
+                    </div>
+                    <ul class="fandoms">
+                      @for (fandom of fandoms(); track fandom.name) {
+                        <li>
+                          <label class="with-box">
+                            <input type="checkbox" name="fandom" [value]="fandom.name" [checked]="fandom.ticked" (change)="tickFandom(fandom.name, $any($event.target).checked)" />
+                            {{ fandom.name }} <span class="count">({{ fandom.count }} {{ fandom.count === 1 ? 'fic' : 'fics' }})</span>
+                          </label>
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p class="hint">None of the fics in this sync has a fandom.</p>
+                  }
+                </div>
+              }
               <label class="row">
                 Who can see new lists
                 <select name="listPrivacy" (change)="setPrivacy('listPrivacy', $any($event.target).value)">
@@ -240,8 +393,16 @@
               <li>FicFairy remembers what it sent for each fic. A fic whose bookmark hasn't changed since is passed over without
                 asking Hardcover anything.</li>
               <li>When a bookmark has changed - a new comment, a rating tag, a rec added or taken off - only what changed is
-                sent. Your existing library entry is updated, and the journal entry FicFairy wrote is updated in place rather
-                than a new one added. Turning journal entries off later leaves the ones already written where they are.</li>
+                sent. Your existing library entry is updated (a changed rating tag changes the star rating), and the journal
+                entry FicFairy wrote is updated in place rather than a new one added: its text and its whole tag list are
+                replaced, so a tag taken off the bookmark is taken off the entry too. Journal entries you wrote yourself are
+                never touched.</li>
+              <li class="which-get-entries">A fic gets a journal entry only when it has something chosen to put in it: a comment, or
+                tags. Fandoms and the tag for a recommended bookmark are added to every entry that is made, but never make one on
+                their own.</li>
+              <li class="never-deleted">Nothing is ever deleted. Turning journal entries off later leaves the ones already written where they
+                are, and a fic left with nothing to put in its journal entry - its only comment deleted, say, with no tags
+                chosen - keeps its entry exactly as it was, comment included. Tags already on a book are never taken off.</li>
               <li>Anything you change on Hardcover yourself is kept, unless that part of the bookmark changes in FicFairy
                 afterwards.</li>
               <li>A fic is never marked read a second time, and is only ever taken off your recs list - and only if this sync put
@@ -266,6 +427,7 @@
             <ul class="summary">
               <li>
                 {{ r.made }} {{ r.made === 1 ? 'fic' : 'fics' }} added to your Hardcover library as read. {{ r.updated }} updated, {{ r.unchanged }} unchanged.
+                @if (r.skipped) { {{ r.skipped }} skipped (already in your Hardcover). }
               </li>
               @if (r.booksMade) {
                 <li>
