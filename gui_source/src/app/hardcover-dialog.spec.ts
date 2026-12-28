@@ -127,7 +127,7 @@ describe('the Sync with Hardcover window', () => {
     expect([...status.options].map((o) => o.textContent!.trim())).toEqual(['Want to Read', 'Currently Reading', 'Read', 'Paused', 'Did Not Finish']);
     expect(w.box('bookAo3Tags').checked).toBe(false);
     expect(w.el.querySelector('input[name=bookFandoms]')).toBeNull();
-    expect(w.el.querySelector('.fic-tags-hint')!.textContent).toContain('Tags on a book are public');
+    expect(w.el.querySelector('.fic-tags-hint')).toBeNull();
     expect(w.box('bookWarnings').checked).toBe(true);
     // book tags: the fic's own, your bookmark tags, and custom ones typed comma separated
     expect(w.box('bookBookmarkTags').checked).toBe(false);

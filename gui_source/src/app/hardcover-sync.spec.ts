@@ -326,6 +326,33 @@ describe('Hardcover sync', () => {
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalAo3Tags: false }).tags).toEqual([]);
   });
 
+  it('sends only the freeform tags when "Add any additional freeform tags" is the only kind ticked - no fandom, relationship, character, rating, category or warning', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const fic = work('1', {
+      fandoms: ['Heated Rivalry'],
+      warnings: ['Major Character Death'],
+      tags: { rating: 'Explicit', categories: ['M/M'], relationships: ['A/B'], characters: ['A', 'B'], additional: ['Fluff', 'Slow Burn'] },
+    });
+    const only = {
+      bookAo3Tags: true,
+      bookAdditional: true,
+      bookWarnings: false,
+      journalAo3Tags: true,
+      journalFandoms: false,
+      journalAdditional: true,
+    };
+    const payload = payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, ...only });
+    expect(payload.bookTags).toEqual(['Fluff', 'Slow Burn']);
+    expect(payload.tags).toEqual(['Fluff', 'Slow Burn']);
+    await sync(fake, new MemoryStore(), only).run([fic]);
+    const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
+    for (const q of [sent.find((q) => q.includes('upsert_tags(id: 1,'))!, sent.find((q) => q.includes('insert_reading_journal'))!]) {
+      expect([...q.matchAll(/tag: "([^"]+)"/g)].map((m) => m[1])).toEqual(['Fluff', 'Slow Burn']);
+      for (const other of ['Heated Rivalry', 'A/B', '"A"', '"B"', 'Explicit', 'M/M', 'Major Character Death']) expect(q).not.toContain(other);
+    }
+  });
+
   it('gives the book only the kinds of AO3 tag ticked on the Library entries page', () => {
     expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookAo3Tags: true, bookCharacters: true }).bookTags).toEqual(['A', 'B']);
