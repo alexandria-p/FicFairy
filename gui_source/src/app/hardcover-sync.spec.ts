@@ -64,6 +64,8 @@ class FakeHardcover {
   books: { id: number; slug: string; title: string; authors: string[] }[] = [];
   /** how many books this account made in the last day, as Hardcover counts */
   madeToday = 0;
+  /** a new book's page address only once its details are set ('update'), or only later ('later') */
+  slugLate: '' | 'update' | 'later' = '';
   /** throttle every insert_book after this many */
   throttleAfter = Infinity;
   made = 0;
@@ -132,9 +134,12 @@ class FakeHardcover {
       case 'insert_book':
         if (this.made >= this.throttleAfter) return { id: null, created: false, throttled: true, errors: null, edition: null };
         this.made++;
-        return { id, created: true, throttled: false, errors: null, edition: { book: { id, slug: `fic-${id}` } } };
-      case 'update_book':
-        return { errors: null, book: { book_category_id: this.categoryAfterUpdate } };
+        if (this.slugLate) this.books.push({ id, slug: `fic-${id}`, title: `made ${id}`, authors: [] });
+        return { id, created: true, throttled: false, errors: null, edition: { book: { id, slug: this.slugLate ? '' : `fic-${id}` } } };
+      case 'update_book': {
+        const bookId = Number(/update_book\(id: (\d+)/.exec(query)?.[1]);
+        return { errors: null, book: { book_category_id: this.categoryAfterUpdate, slug: this.slugLate === 'update' ? `fic-${bookId}` : null } };
+      }
       case 'insert_author':
         return { id, errors: null };
       case 'insert_list': {
@@ -300,6 +305,20 @@ describe('Hardcover sync', () => {
       ]),
     ).toEqual({ literary_type_id: 1, reading_format_id: 4, edition_format: 'Web' });
     expect(filingFrom([])).toEqual(DEFAULT_FILING);
+  });
+
+  it("saves a new book's page address in the same sync, though creating it gave none", async () => {
+    for (const late of ['update', 'later'] as const) {
+      const fake = new FakeHardcover();
+      fake.slugLate = late;
+      const store = new MemoryStore();
+      await sync(fake, store).run([work('1')]);
+      const path = [...store.files.keys()].find((key) => key.startsWith('hardcover/'))!;
+      const saved = JSON.parse(store.files.get(path)!).works['1'];
+      expect(saved.slug).toBe(`fic-${saved.book_id}`);
+      // asked for by id only when the details' answer still had none
+      expect(fake.requests.some((r) => r.query.includes('books(where: {id'))).toBe(late === 'later');
+    }
   });
 
   it('makes a fic page by its title, sets it as Fan Fiction with its description, and says so if it did not take', async () => {

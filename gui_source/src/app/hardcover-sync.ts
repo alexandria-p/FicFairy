@@ -579,6 +579,8 @@ export class HardcoverSync {
       // profile entries go in the same order fics are added in, so a sync stopped part-way has done the ones that matter most
       const ready = creationOrder(todo, this.options).filter((w) => books.has(w.id!));
       await this.syncEntries(ready, books, payloads);
+      // the last chance in this sync for a new book's page address - asked only if one is missing
+      await this.fillSlugs();
       this.result.finished = true;
       return this.result;
     } catch (error) {
@@ -814,12 +816,14 @@ export class HardcoverSync {
         // the description and category are not part of a new edition, so set straight after
         // the description, category and literary type are not part of a new edition, so set
         // straight after - and read back, so a page that did not end up as Fan Fiction is said
-        type Updated = { errors: string[] | null; book: { book_category_id: number | null } | null };
+        type Updated = { errors: string[] | null; book: { book_category_id: number | null; slug: string | null } | null };
         const updated = await this.api.query<{ update_book: Updated }>(
           `mutation { update_book(id: ${book.id}, book: ${gql({
             dto: { description: descriptionFor(work), book_category_id: FAN_FICTION, literary_type_id: filing.literary_type_id },
-          })}) { errors book { book_category_id } } }`,
+          })}) { errors book { book_category_id slug } } }`,
         );
+        // a new book's page address may only be set once the book is: this answer is the next chance
+        if (!book.slug && updated.update_book?.book?.slug) book.slug = updated.update_book.book.slug;
         if (updated.update_book?.book?.book_category_id !== FAN_FICTION) {
           const why = (updated.update_book?.errors ?? []).join('; ');
           this.result.notFiled!.push({ id: work.id!, title: work.title, error: why || 'not in the Fan Fiction category' });
