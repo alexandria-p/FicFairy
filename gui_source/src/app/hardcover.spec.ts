@@ -11,6 +11,7 @@ import {
   requestName,
 } from './hardcover';
 import { HelperConnection, readPageConfig } from './helper-connection';
+import { Jobs } from './jobs';
 
 const CLIENT = '00000000-1111-2222-3333-444444444444';
 
@@ -172,6 +173,40 @@ describe('Hardcover sign-in', () => {
     await expect(session.token()).rejects.toThrow('sign in again');
     expect(browser.stored.has('hardcover-session')).toBe(false);
     expect(session.status()).toBe('signed-out');
+  });
+
+  it('lends the sign-in to a sync on the helper, spends nothing meanwhile, and keeps the newest token it hands back', async () => {
+    const jobs = TestBed.inject(Jobs);
+    browser.stored.set('hardcover-session', { refreshToken: 'r1', account: { id: 7, username: 'reader', allowed: true, checkedAt: 0 } });
+    let lent = '';
+    expect(await session.lend(async (signIn) => ((lent = signIn.refreshToken), 'job-1'))).toBe('job-1');
+    expect(lent).toBe('r1');
+    expect(session.lentTo()).toBe('job-1');
+    expect(browser.stored.get('hardcover-session')).toMatchObject({ refreshToken: '', lentTo: 'job-1' });
+    // the helper is spending it: the page asks Hardcover nothing
+    await expect(session.token()).rejects.toThrow('with a sync on the helper');
+    expect(browser.calls).toHaveLength(0);
+
+    // still going: left lent
+    jobs.collectHardcoverSignIn = async () => ({ state: 'going' });
+    await session.collect();
+    expect(session.lentTo()).toBe('job-1');
+
+    jobs.collectHardcoverSignIn = async (id) => (id === 'job-1' ? { state: 'back', refreshToken: 'r5' } : null);
+    await session.collect();
+    expect(session.lentTo()).toBe('');
+    expect(browser.stored.get('hardcover-session')).toEqual({ refreshToken: 'r5', account: { id: 7, username: 'reader', allowed: true, checkedAt: 0 } });
+    expect(session.status()).toBe('signed-in');
+  });
+
+  it('asks the reader to sign in again when the helper no longer has the sign-in it was lent', async () => {
+    browser.stored.set('hardcover-session', { refreshToken: '', account: null, lentTo: 'job-1' });
+    TestBed.inject(Jobs).collectHardcoverSignIn = async () => ({ state: 'gone' });
+    await session.restore();
+    await session.collect();
+    expect(browser.stored.has('hardcover-session')).toBe(false);
+    expect(session.status()).toBe('signed-out');
+    expect(session.error()).toContain('sign in to Hardcover again');
   });
 });
 

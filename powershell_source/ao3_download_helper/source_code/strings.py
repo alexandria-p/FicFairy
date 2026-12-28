@@ -431,6 +431,8 @@ ACTION_NAME_WORKS = 'Download/update several fics'
 ACTION_NAME_IMPORT = 'Import works found in your library'
 ACTION_NAME_CUSTOM = 'Custom run'
 ACTION_NAME_QUICK = 'Quick Scan'
+ERROR_HARDCOVER_NO_SIGN_IN = 'Sign in to Hardcover first - the page sent no Hardcover sign-in.'
+ERROR_HARDCOVER_NO_WORKS = 'The page sent no works to sync with Hardcover.'
 
 # the checklist a run shows: what it intends to do, in order. one label per step, so the
 # panel reads as a plan rather than as a log that has to be interpreted.

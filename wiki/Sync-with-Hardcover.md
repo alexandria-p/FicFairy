@@ -8,7 +8,7 @@ The window asks five pages: **which fics** (whether to update fics already on yo
 
 ## Signing in
 
-The first time, the window asks you to **Sign in with Hardcover**. You go to Hardcover, say yes, and come back to FicFairy. Your sign-in stays in this browser until you sign out (in the same window). FicFairy never sees your Hardcover login.
+The first time, the window asks you to **Sign in with Hardcover**. You go to Hardcover, say yes, and come back to FicFairy. Your sign-in stays in this browser until you sign out (in the same window). FicFairy never sees your Hardcover login. When a sync starts, the browser lends the sign-in to the FicFairy helper for that one sync - kept in its memory only - and takes it back when the sync ends. If the helper restarts before this page is opened again, the sign-in is lost and you sign in to Hardcover again.
 
 ## What it does for each fic
 
@@ -49,11 +49,11 @@ FicFairy keeps track of what it has synced in `hardcover/<your Hardcover account
 
 ## Good to know
 
-- The sync runs **in this page**: keep the tab open until it finishes. It can't run while a run is going, and runs wait for it.
+- The sync runs **in the FicFairy helper**, like a run: one at a time with runs, listed in History, and it can be stopped. Keep the page open while it runs - unless you choose **Run as background task** on the review page (the hosted copy only, with a library in Dropbox), which carries on with the page closed. Restarting the helper ends a sync; start it again and it only sends what is still to sync.
 - It is not offered in guest mode, and is held while debug mode shows dummy data.
 
 **When Hardcover refuses a request**, the sync's log says which request, the HTTP status and what Hardcover answered (the first 2,000 characters of it) - in the window and in the log History keeps, for reporting a problem.
 
-**History.** Every sync is listed in the History tab, like a run: which Hardcover account, what it was set to do, how many fics it looked at and requests it sent, and folded lists of the fics added to your profile, updated, and newly added to Hardcover's database. It says how many fics it was **unable to add to Hardcover**, and that list - each with why (the daily limit, adding them not asked for, or Hardcover refusing) - comes first. The window's bar moves with every fic, names each step, and says when Hardcover asks the sync to slow down and for how long. **Download issues** lists what it could not sync, what is waiting for the daily limit, rating-tag conflicts and fic pages not filed as Fan Fiction. A sync has no Retry - start it again from its window; it only sends what changed. A sync whose page was closed mid-way shows as interrupted after ten minutes.
+**History.** Every sync is listed in the History tab, like a run: which Hardcover account, what it was set to do, how many fics it looked at and requests it sent, and folded lists of the fics added to your profile, updated, and newly added to Hardcover's database. It says how many fics it was **unable to add to Hardcover**, and that list - each with why (the daily limit, adding them not asked for, or Hardcover refusing) - comes first. The window's bar moves with every fic, names each step, and says when Hardcover asks the sync to slow down and for how long. **Download issues** lists what it could not sync, what is waiting for the daily limit, rating-tag conflicts and fic pages not filed as Fan Fiction. A sync has no Retry - start it again from its window; it only sends what changed. A sync the helper stopped running without finishing (it restarted, or the app was closed) shows as interrupted.
 
-The tab has to stay open while a sync runs - there is no background sync.
+On the hosted copy with a library in Dropbox, a sync can run in the background: tick **Run as background task** before **Start sync**, and the window offers **Continue in background** while it runs. Opening the window again while it runs shows how it is going.

@@ -6,8 +6,9 @@
  * it is in every sign-in address - and reaches the page from `app-config.json`
  * (`hardcoverClientId`), written by the build; a page built with none offers no sync.
  *
- * Hardcover's token endpoint and API both answer CORS, so the page signs in, refreshes and calls
- * the API itself - the helper is never involved, and nothing about Hardcover reaches it.
+ * Hardcover's token endpoint and API both answer CORS, so the page signs in and checks the
+ * account itself. **The sync runs on the helper** (`run_hardcover`): the page lends it the sign-in
+ * for the one sync (`lend`) and takes the newest refresh token back once it ends (`collect`).
  *
  * Tokens: the access token is kept in memory only; the refresh token in IndexedDB. **Hardcover
  * rotates the refresh token on every use and treats a reused one as stolen**, revoking the whole
@@ -19,6 +20,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { base64url } from './dropbox';
 import { deleteValue, getValue, putValue } from './folder-store';
 import { HelperConnection } from './helper-connection';
+import { Jobs } from './jobs';
 import { VisitLog } from './visit-log';
 
 export const HARDCOVER_ISSUER = 'https://api.hardcover.app';
@@ -63,6 +65,12 @@ export interface HardcoverAccount {
 interface StoredSession {
   refreshToken: string;
   account: HardcoverAccount | null;
+  /**
+   * The sync on the helper the sign-in is lent to, by job id. While it is set the refresh token
+   * here is spent (empty): Hardcover rotates it on every use and the helper is the one using it,
+   * so the page sends nothing to Hardcover until it collects the newest one back (`collect`).
+   */
+  lentTo?: string;
 }
 
 interface Pending {
@@ -185,6 +193,10 @@ export class HardcoverSession {
   private readonly browser = inject(HardcoverBrowser);
   private readonly connection = inject(HelperConnection);
   private readonly visit = inject(VisitLog);
+  private readonly jobs = inject(Jobs);
+
+  /** the sync on the helper this browser's sign-in is lent to, by job id - '' when it is here */
+  readonly lentTo = signal('');
 
   /** the client id this copy was built with; none, and the sync is not offered */
   readonly clientId = computed(() => this.connection.settings().hardcoverClientId);
@@ -205,9 +217,66 @@ export class HardcoverSession {
       return;
     }
     const session = await this.browser.load<StoredSession>(SESSION_KEY);
-    if (!session?.refreshToken) return;
+    if (!session?.refreshToken && !session?.lentTo) return;
     this.account.set(session.account);
     this.status.set('signed-in');
+    if (session.lentTo) {
+      this.lentTo.set(session.lentTo);
+      // a sync that ended while the page was closed hands the sign-in back now
+      void this.collect();
+    }
+  }
+
+  /**
+   * Lend the sign-in to a sync on the helper (`run_hardcover`): `start` is handed the refresh
+   * token and client id and answers the job id. Under the same lock as a refresh, so no tab spends
+   * the token while it is being handed over; afterwards this browser holds none until `collect`.
+   */
+  async lend(start: (signIn: { refreshToken: string; clientId: string }) => Promise<string>): Promise<string> {
+    return this.browser.exclusive(async () => {
+      const session = await this.browser.load<StoredSession>(SESSION_KEY);
+      if (!session?.refreshToken) throw new HardcoverError('You are not signed in to Hardcover.', 401);
+      const jobId = await start({ refreshToken: session.refreshToken, clientId: this.clientId() });
+      await this.browser.save(SESSION_KEY, { ...session, refreshToken: '', lentTo: jobId } satisfies StoredSession);
+      this.forgetAccessToken();
+      this.lentTo.set(jobId);
+      return jobId;
+    });
+  }
+
+  /**
+   * Take the sign-in back from the helper once its sync has ended - the newest refresh token,
+   * since Hardcover rotated it. Left lent while the sync goes on, or when the helper does not
+   * answer; signed out, saying so, when Hardcover ended it or the helper no longer has it (it
+   * restarted, or the page stayed away an hour) - then signing in again is the only way back.
+   */
+  async collect(): Promise<void> {
+    await this.browser.exclusive(async () => {
+      const session = await this.browser.load<StoredSession>(SESSION_KEY);
+      if (!session?.lentTo) {
+        this.lentTo.set('');
+        return;
+      }
+      const back = await this.jobs.collectHardcoverSignIn(session.lentTo);
+      if (!back || back.state === 'going') return;
+      if (back.state === 'back') {
+        await this.browser.save(SESSION_KEY, { refreshToken: back.refreshToken, account: session.account } satisfies StoredSession);
+        this.lentTo.set('');
+        this.status.set('signed-in');
+        return;
+      }
+      await this.browser.remove(SESSION_KEY);
+      this.lentTo.set('');
+      this.forgetAccessToken();
+      this.account.set(null);
+      this.status.set('signed-out');
+      this.error.set(
+        back.state === 'ended'
+          ? 'Hardcover ended the sign-in during the sync. Please sign in again.'
+          : 'Your Hardcover sign-in was with a sync on the helper, which no longer has it (it restarted, or an hour passed). Please sign in to Hardcover again.',
+      );
+      this.visit.note(`Hardcover: sign-in not collected from the helper (${back.state})`);
+    });
   }
 
   /** Leave for Hardcover to sign in. The page comes back to `restore`. */
@@ -237,6 +306,7 @@ export class HardcoverSession {
   /** Forget the session here, and ask Hardcover to revoke it (which revokes both tokens). */
   async signOut(): Promise<void> {
     const session = await this.browser.load<StoredSession>(SESSION_KEY);
+    this.lentTo.set('');
     if (session?.refreshToken) {
       try {
         await this.browser.fetch(REVOKE_URL, {
@@ -297,6 +367,8 @@ export class HardcoverSession {
     return this.browser.exclusive(async () => {
       // another tab may have refreshed while this one waited: its token is the one to spend
       const session = await this.browser.load<StoredSession>(SESSION_KEY);
+      // lent to a sync on the helper: it alone may spend the token until it is collected back
+      if (session?.lentTo) throw new HardcoverError('Your Hardcover sign-in is with a sync on the helper until it ends.', 409);
       if (!session?.refreshToken) {
         await this.endedByHardcover();
         throw new HardcoverError('You are not signed in to Hardcover.', 401);

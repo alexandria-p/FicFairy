@@ -4,6 +4,9 @@ import { HardcoverAccount, HardcoverSession } from './hardcover';
 import { HardcoverDialog } from './hardcover-dialog';
 import { Library } from './library';
 import { Bookmark } from './bookmarks';
+import { HardcoverStart, JobEvent, Jobs } from './jobs';
+import { MemoryStore } from './memory-store';
+import { HelperConnection } from './helper-connection';
 
 const ACCOUNT: HardcoverAccount = { id: 7, username: 'reader', allowed: true, checkedAt: 0 };
 
@@ -353,5 +356,87 @@ describe('the Sync with Hardcover window', () => {
     const w = await open();
     expect(w.radio('selected')).toBeNull();
     expect(w.radio('all')!.disabled).toBe(false);
+  });
+
+  describe('a sync on the helper', () => {
+    const fic = { id: '1', title: 'Fic 1', link: 'https://archiveofourown.org/works/1', authors: ['a'], indexes: [{ title: 'Fic 1' }] } as unknown as Bookmark;
+
+    /** the window on its last page, a library open, the helper stood in for */
+    async function ready() {
+      const library = TestBed.inject(Library);
+      library.worksById.set(new Map([['1', fic]]));
+      library.store.set(new MemoryStore() as never);
+      const jobs = TestBed.inject(Jobs);
+      const session = TestBed.inject(HardcoverSession);
+      const calls = { sent: null as HardcoverStart | null, lent: 0, collected: 0, cancelled: '' };
+      let events: ((event: JobEvent) => void) | null = null;
+      let closeStream: (() => void) | null = null;
+      session.lend = async (start) => {
+        calls.lent++;
+        return start({ refreshToken: 'refresh-1', clientId: '00000000-1111-2222-3333-444444444444' });
+      };
+      session.collect = async () => {
+        calls.collected++;
+      };
+      jobs.startHardcover = async (request) => {
+        calls.sent = request;
+        return 'job-1';
+      };
+      jobs.stream = (_id, onEvent, onClose) => {
+        events = onEvent;
+        closeStream = onClose;
+        return () => undefined;
+      };
+      jobs.cancel = async (id) => {
+        calls.cancelled = id;
+      };
+      jobs.refreshActiveRuns = async () => [];
+      const w = await open();
+      await w.goTo(5);
+      w.fixture.detectChanges();
+      return { ...w, calls, emit: (event: JobEvent) => events!(event), end: () => closeStream!() };
+    }
+
+    it('lends the sign-in, sends the fics without their reading history, follows the sync and takes the sign-in back', async () => {
+      const w = await ready();
+      // a copy on this computer: no background to carry on in
+      expect(w.el.querySelector('input[name=background]')).toBeNull();
+      const start = [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Start sync'))!;
+      start.click();
+      await w.fixture.whenStable();
+      w.fixture.detectChanges();
+
+      expect(w.calls.lent).toBe(1);
+      expect(w.calls.sent!.hardcover.refreshToken).toBe('refresh-1');
+      expect(w.calls.sent!.background).toBe(false);
+      expect(w.calls.sent!.works).toEqual([{ id: '1', title: 'Fic 1', link: 'https://archiveofourown.org/works/1', authors: ['a'] }]);
+
+      w.emit({ type: 'message', text: 'Looking for 1 fics on Hardcover...' });
+      w.emit({ type: 'hardcoverProgress', done: 0, total: 0, label: 'Reading what was synced before' });
+      w.fixture.detectChanges();
+      expect(w.el.querySelector('.log')!.textContent).toContain('Looking for 1 fics on Hardcover...');
+      expect(w.el.textContent).toContain('Reading what was synced before...');
+
+      [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Stop'))!.click();
+      expect(w.calls.cancelled).toBe('job-1');
+
+      w.emit({ type: 'hardcoverResult', result: { made: 1, updated: 0, unchanged: 0, skipped: 0, booksMade: 0, waiting: [], failures: [], ratingConflicts: [], notFiled: [] } });
+      w.end();
+      await w.fixture.whenStable();
+      w.fixture.detectChanges();
+      expect(w.calls.collected).toBe(1);
+      expect(w.el.querySelector('.summary')!.textContent).toContain('1 fic added to your Hardcover library');
+    });
+
+    it('offers the background on the hosted copy only for a library in Dropbox', async () => {
+      const connection = TestBed.inject(HelperConnection);
+      connection.isLocal = () => false;
+      const w = await ready();
+      const box = w.el.querySelector<HTMLInputElement>('input[name=background]')!;
+      expect(box).not.toBeNull();
+      // a folder (here, a made-up store) is open in this tab alone
+      expect(box.disabled).toBe(true);
+      expect(w.el.querySelector('.background-choice')!.textContent).toContain('Only for a library in Dropbox');
+    });
   });
 });

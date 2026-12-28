@@ -13,7 +13,6 @@ import { HelperConnection } from './helper-connection';
 import { DropboxHandover } from './dropbox';
 import type { AppStatus } from './updates';
 import type { HardcoverRunInfo } from './hardcover-history';
-import { isHardcoverRun, staleSync } from './hardcover-history';
 
 /**
  * Talks to the local helper (ao3downloader.server) that actually performs downloads.
@@ -566,6 +565,13 @@ export interface WorkFailure {
 
 export interface JobEvent {
   type: string;
+  /** on a `hardcoverProgress` event: the step in hand, with `done` of `total` (0: no count yet) */
+  label?: string;
+  /** on a `hardcoverResult` event: what the sync did, and how many requests it sent */
+  result?: unknown;
+  requests?: number;
+  /** on a `failed` event of Sync with Hardcover: Hardcover ended the sign-in */
+  signInEnded?: boolean;
   text?: string;
   /** a `message` event's: when the helper said it, in UTC */
   at?: string;
@@ -755,6 +761,22 @@ export interface ActiveRun {
 }
 
 /** the helper's answer when a run is already in progress */
+/** what starting Sync with Hardcover sends - see `Jobs.startHardcover` */
+export interface HardcoverStart {
+  options: Record<string, unknown>;
+  /** the works to sync, from the index this page holds, without their reading history */
+  works: Record<string, unknown>[];
+  background: boolean;
+  hardcover: { refreshToken: string; clientId: string };
+  dropbox?: DropboxHandover | null;
+  runLogMaxLines?: number;
+  trimOldRunLogs?: boolean;
+}
+
+export type CollectedSignIn =
+  | { state: 'back'; refreshToken: string }
+  | { state: 'ended' | 'going' | 'gone' };
+
 export class RunInProgressError extends Error {
   constructor(
     message: string,
@@ -937,11 +959,8 @@ export class Jobs {
       // caller has the history in hand (the History tab), whose runs are then marked in place
       // so it need not read it all again
       const unsettled = (history ?? (await readUnsettledRuns(store))).filter((run) => run.status === 'running');
-      // a Hardcover sync is the page's, not the helper's: only one left by a closed page is marked
-      for (const run of unsettled.filter((run) => staleSync(run))) {
-        if (await markInterrupted(store, run)) settled++;
-      }
-      const running = unsettled.filter((run) => !isHardcoverRun(run) && this.isThisHelpers(run));
+      // a Hardcover sync is the helper's too now (`run_hardcover`), settled the same way
+      const running = unsettled.filter((run) => this.isThisHelpers(run));
       if (!running.length) return settled;
       const answered = await this.activeJobs();
       if (answered === null) return settled;
@@ -1131,6 +1150,48 @@ export class Jobs {
     if (!response.ok) throw new Error(answer?.error ?? `request failed (${response.status})`);
     this.forgetHistory();
     return answer.jobId as string;
+  }
+
+  /**
+   * Start Sync with Hardcover on the helper (`run_hardcover`). The Hardcover sign-in is lent -
+   * sealed with the login when this page has the helper's key, as a background run's Dropbox
+   * sign-in is - and collected again with `collectHardcoverSignIn` once the sync has ended.
+   */
+  async startHardcover(request: HardcoverStart): Promise<string> {
+    const { hardcover, dropbox, ...rest } = request;
+    const login = await this.helper.sealLogin('', '', { hardcover, ...(dropbox ? { dropbox } : {}) });
+    const response = await this.helper.call(`/api/jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'hardcover', ...rest, ...login, helper: this.helper.settings().helperUrl }),
+    });
+    const answer = await response.json().catch(() => null);
+    if (response.status === 409) {
+      throw new RunInProgressError(answer?.error ?? 'A run is already in progress.', answer?.activeJob ?? '');
+    }
+    if (!response.ok) throw new Error(answer?.error ?? `request failed (${response.status})`);
+    this.forgetHistory();
+    return answer.jobId as string;
+  }
+
+  /**
+   * The Hardcover sign-in a sync was lent, back from the helper once the sync has ended: the
+   * newest refresh token (Hardcover rotated it), `ended` when Hardcover refused it, `going`
+   * while the sync still runs, `gone` when the helper no longer has it (restarted, or an hour
+   * passed), or null when the helper did not answer - try again later.
+   */
+  async collectHardcoverSignIn(jobId: string): Promise<CollectedSignIn | null> {
+    try {
+      const response = await this.helper.call(`/api/jobs/${jobId}/hardcover-sign-in`, { method: 'POST' });
+      if (response.status === 409) return { state: 'going' };
+      if (response.status === 404) return { state: 'gone' };
+      if (!response.ok) return null;
+      const body = (await response.json()) as { refreshToken?: string; ended?: boolean };
+      if (body.ended) return { state: 'ended' };
+      return body.refreshToken ? { state: 'back', refreshToken: body.refreshToken } : { state: 'gone' };
+    } catch {
+      return null;
+    }
   }
 
   /**

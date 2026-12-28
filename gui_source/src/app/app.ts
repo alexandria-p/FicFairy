@@ -657,6 +657,15 @@ export class App {
       if (!this.hardcoverOffered()) return;
       untracked(() => void this.hardcoverState.load(store));
     });
+    // a sync left on the helper (in the background, or by a window since closed) hands the
+    // Hardcover sign-in back once the helper no longer lists it as going - and what it wrote
+    // to the sync file is read again for the Works tab
+    effect(() => {
+      const lent = this.hardcover.lentTo();
+      const going = this.jobs.activeRuns().some((run) => run.id === lent);
+      if (!lent || going || this.hardcoverFor() !== undefined) return;
+      untracked(() => void this.hardcover.collect().then(() => this.hardcoverState.load(this.library.store())));
+    });
     // 'Sync with Hardcover' from a listing - ticked works, or one work's menu
     effect(() => {
       const works = this.jobs.hardcoverAsked();

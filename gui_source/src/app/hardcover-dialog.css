@@ -372,3 +372,16 @@ hr.privacy-divider {
   border-top: 1px solid var(--border);
   margin: 12px 0 14px;
 }
+
+/* the hosted copy's choice to carry on with the page closed, under the review */
+.background-choice {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.background-choice label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}

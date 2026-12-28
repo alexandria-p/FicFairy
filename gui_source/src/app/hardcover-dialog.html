@@ -365,6 +365,30 @@
                 }
               </ul>
             </section>
+            @if (offersBackground()) {
+              <div class="background-choice">
+                <label class="check">
+                  <input
+                    type="checkbox"
+                    name="background"
+                    [checked]="background()"
+                    [disabled]="!!backgroundBlocked()"
+                    (change)="background.set($any($event.target).checked)"
+                  />
+                  <span>Run as background task</span>
+                </label>
+                @if (backgroundBlocked()) {
+                  <p class="hint">{{ backgroundBlocked() }}</p>
+                } @else {
+                  <p class="hint">
+                    The sync carries on in the helper after you close this page - come back later to see how it went, from
+                    the <strong>History</strong> tab. No run can start until it has finished, and restarting the helper ends it
+                    (start it again and it only sends what is still to sync). If this page is not opened again before the
+                    helper restarts, you will need to sign in to Hardcover again.
+                  </p>
+                }
+              </div>
+            }
               }
             }
           </form>
@@ -519,6 +543,9 @@
         }
       }
       @case ('running') {
+        @if (backgroundRun()) {
+          <button type="button" class="button continue-background" (click)="leaveInBackground()">Continue in background</button>
+        }
         <button type="button" class="button" (click)="stop()">Stop</button>
       }
       @default {

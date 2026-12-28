@@ -1,0 +1,914 @@
+"""Sync with Hardcover: what each fic sends, and what a sync does with it.
+
+Ported test for test from the page's hardcover-sync.spec.ts, which the helper's sync replaced, so
+the helper is held to exactly what the page was held to. Hardcover is the same stand-in
+(`hardcover_stand_in.FakeHardcover`), answering each query by what it asks.
+"""
+
+import json
+import re
+
+import pytest
+
+from source_code import hardcover
+from source_code.hardcover import (
+    DEFAULT_FILING, DEFAULT_SYNC_OPTIONS, EVERY_FIC_TAG, FAN_FICTION, creation_order, description_for, fic_tags_of,
+    filing_from, gql, is_spoiler, is_sync_file, payload_for, rating_from_tags, same_book, sync_file_path, works_to_sync,
+)
+from test.hardcover_stand_in import ACCOUNT, FakeHardcover, MemoryStore, book, file_in, sent_fields, sync, work
+
+D = DEFAULT_SYNC_OPTIONS
+
+
+def opts(**chosen) -> dict:
+    return {**D, **chosen}
+
+
+def tags_in(query: str) -> list[str]:
+    return re.findall(r'tag: "([^"]+)"', query)
+
+
+def first(fields: list[str], text: str) -> str:
+    return next(q for q in fields if text in q)
+
+
+# region what a fic sends
+
+def test_a_star_rating_is_read_from_every_accepted_form():
+    assert rating_from_tags(['4']) == 4
+    assert rating_from_tags(['4.5']) == 4.5
+    assert rating_from_tags(['4 star']) == 4
+    assert rating_from_tags(['3.5 stars']) == 3.5
+    assert rating_from_tags(['⭐️⭐️⭐️⭐️']) == 4
+    assert rating_from_tags(['★★']) == 2
+
+
+def test_no_rating_comes_from_other_tags_or_outside_half_to_five_in_halves():
+    assert rating_from_tags(['Fluff', 'reread']) is None
+    assert rating_from_tags(['0']) is None
+    assert rating_from_tags(['6 stars']) is None
+    assert rating_from_tags(['4.3']) is None
+
+
+def test_tags_that_disagree_give_no_rating_and_say_so():
+    assert rating_from_tags(['4', '5 stars']) == 'conflict'
+    assert rating_from_tags(['4', '4 stars']) == 4
+
+
+def test_a_created_fic_page_is_described_by_its_summary_a_blank_line_then_its_fandoms_fanfiction():
+    assert description_for(work('1', fandoms=['Heated Rivalry', 'Hockey RPF'])) == 'A summary.\n\n(Heated Rivalry, Hockey RPF fanfiction)'
+    assert description_for(work('2', fandoms=[], summary='')) == '(Fanfiction)'
+
+
+def test_the_comment_is_the_journal_entry_never_the_summary_tagged_with_the_fandoms_and_rec():
+    payload = payload_for(work('1', bookmark_rec=True, bookmark_notes='<p>Loved it &amp; more</p>', bookmark_tags=['4 stars', 'comfort']),
+                          opts(bookmarkTags=True))
+    assert payload['entry'] == 'Loved it & more'
+    assert payload['rating'] == 4
+    assert payload['tags'] == ['Heated Rivalry', 'rec', 'comfort']
+    assert payload['lists'] == ['Fanfiction', 'Fanfiction recs']
+
+
+def test_each_fandom_gets_a_list_when_asked_but_never_a_fandom_left_out_whatever_its_case():
+    fic = work('1', fandoms=['Heated Rivalry', 'Hockey RPF'])
+    assert payload_for(fic, opts(fandomLists=True))['lists'] == ['Fanfiction', 'Heated Rivalry', 'Hockey RPF']
+    assert payload_for(fic, opts(fandomLists=True, skipFandoms=['hockey  rpf']))['lists'] == ['Fanfiction', 'Heated Rivalry']
+    # a fandom left out is still a tag on the journal entry - only its list is left out
+    assert 'Hockey RPF' in payload_for(fic, opts(fandomLists=True, skipFandoms=['Hockey RPF']))['tags']
+    assert payload_for(fic, D)['lists'] == ['Fanfiction']
+
+
+def test_the_comment_is_never_written_into_the_private_notes_journal_entry_or_not():
+    loved = work('1', bookmark_notes='Loved it')
+    assert payload_for(loved, opts(journal=False))['entry'] is None
+    assert payload_for(loved, D)['entry'] == 'Loved it'
+    assert 'notes' not in payload_for(loved, D)
+
+
+def test_a_journal_entry_is_made_only_for_a_fic_with_something_chosen_to_put_in_it():
+    options = opts(bookmarkTags=True)
+    # fandoms, rec and a rating never make an entry on their own
+    bare = work('1', bookmark_rec=True, bookmark_tags=['4 stars', 'rec'])
+    assert payload_for(bare, options)['entry'] is None
+    assert payload_for(work('1', bookmark_notes='yes'), options)['entry'] == 'yes'
+    assert payload_for(work('1', bookmark_tags=['comfort']), options)['entry'] == ''
+    # tags not being copied count for nothing
+    assert payload_for(work('1', bookmark_tags=['comfort']), D)['entry'] is None
+    # nor does a comment not being written into it
+    assert payload_for(work('1', bookmark_notes='yes'), {**options, 'journalComment': False})['entry'] is None
+    # the fic's own AO3 tags, when chosen, make one
+    assert payload_for(bare, {**options, 'journalRelationships': True, 'journalCharacters': True, 'journalAdditional': True})['entry'] == ''
+    # and so do custom tags, on every fic
+    assert payload_for(bare, {**options, 'useEntryTag': True, 'entryTag': 'fanfic'})['entry'] == ''
+    assert payload_for(bare, {**options, 'useEntryTag': True, 'entryTag': ' , '})['entry'] is None
+    # and none at all when no journal entries are asked for
+    assert payload_for(work('1', bookmark_notes='yes'), {**options, 'journal': False, 'useEntryTag': True, 'entryTag': 'x'})['entry'] is None
+
+
+def test_custom_tags_typed_comma_separated_go_on_every_journal_entry_only_when_asked():
+    assert 'fic' not in payload_for(work('1'), opts(entryTag='fic'))['tags']
+    assert payload_for(work('1'), opts(useEntryTag=True, entryTag='fic'))['tags'] == ['fic', 'Heated Rivalry']
+    assert payload_for(work('1'), opts(useEntryTag=True, entryTag=' from FicFairy , ao3,,AO3 '))['tags'] == ['from FicFairy', 'ao3', 'Heated Rivalry']
+    assert payload_for(work('1'), opts(useEntryTag=True, entryTag=' '))['tags'] == ['Heated Rivalry']
+
+
+def test_a_recommended_bookmark_is_tagged_rec_on_its_journal_entry_unless_unticked_and_on_its_book_only_when_asked():
+    rec = work('1', bookmark_rec=True)
+    assert 'rec' in payload_for(rec, D)['tags']
+    assert 'rec' not in payload_for(rec, opts(journalRecTag=False))['tags']
+    assert payload_for(rec, opts(bookWarnings=False))['bookTags'] is None
+    assert payload_for(rec, opts(bookRecTag=True))['bookTags'] == ['rec']
+    assert payload_for(work('1'), opts(bookRecTag=True))['bookTags'] == []
+    assert 'rec' in payload_for(rec, opts(bookAo3Tags=True, bookFandoms=True, bookRelationships=True, bookCharacters=True,
+                                          bookAdditional=True, bookRecTag=True))['bookTags']
+    # the tag is the reader's to name, on each
+    assert 'recommended' in payload_for(rec, opts(journalRecName=' recommended '))['tags']
+    assert 'rec' not in payload_for(rec, opts(journalRecName='recommended'))['tags']
+    assert payload_for(rec, opts(bookRecTag=True, bookRecName='must read'))['bookTags'] == ['must read']
+
+
+def test_each_kind_of_ao3_tag_is_taken_only_when_ticked_in_ao3s_order():
+    none = {'fandoms': False, 'relationships': False, 'characters': False, 'additional': False, 'rating': False}
+    fic = work('1')
+    assert fic_tags_of(fic, none) == []
+    assert fic_tags_of(fic, {**none, 'fandoms': True}) == ['Heated Rivalry']
+    assert fic_tags_of(fic, {**none, 'relationships': True}) == ['A/B']
+    assert fic_tags_of(fic, {**none, 'characters': True}) == ['A', 'B']
+    assert fic_tags_of(fic, {**none, 'additional': True}) == ['Fluff']
+    assert fic_tags_of(fic, {**none, 'rating': True}) == ['Explicit', 'M/M']
+    assert fic_tags_of(fic, EVERY_FIC_TAG) == ['Explicit', 'M/M', 'Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']
+    # no rating or category on the work: nothing for them
+    bare = work('1', tags={'rating': '', 'categories': [], 'relationships': [], 'characters': [], 'additional': []})
+    assert fic_tags_of(bare, EVERY_FIC_TAG) == ['Heated Rivalry']
+
+
+def test_fandoms_go_on_a_journal_entry_only_while_ticked_and_never_make_an_entry_alone():
+    assert payload_for(work('1', bookmark_notes='yes'), D)['tags'] == ['Heated Rivalry']
+    assert payload_for(work('1', bookmark_notes='yes'), opts(journalFandoms=False))['tags'] == []
+    assert payload_for(work('1'), D)['entry'] is None
+    # any other kind makes one
+    assert payload_for(work('1'), opts(journalRating=True))['entry'] == ''
+    assert payload_for(work('1'), opts(journalRating=True))['tags'] == ['Heated Rivalry', 'Explicit', 'M/M']
+
+
+def test_the_book_gets_the_kinds_of_ao3_tag_only_under_its_own_box():
+    assert payload_for(work('1'), opts(bookCharacters=True, bookWarnings=False))['bookTags'] is None
+    assert payload_for(work('1'), opts(journalAo3Tags=False))['tags'] == []
+
+
+def test_only_the_freeform_tags_are_sent_when_they_are_the_only_kind_ticked():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    fic = work('1', fandoms=['Heated Rivalry'], warnings=['Major Character Death'],
+               tags={'rating': 'Explicit', 'categories': ['M/M'], 'relationships': ['A/B'], 'characters': ['A', 'B'], 'additional': ['Fluff', 'Slow Burn']})
+    only = dict(bookAo3Tags=True, bookAdditional=True, bookWarnings=False, journalAo3Tags=True, journalFandoms=False, journalAdditional=True)
+    payload = payload_for(fic, opts(**only))
+    assert payload['bookTags'] == ['Fluff', 'Slow Burn']
+    assert payload['tags'] == ['Fluff', 'Slow Burn']
+    sync(fake, MemoryStore(), **only).run([fic])
+    sent = sent_fields(fake)
+    for q in [first(sent, 'upsert_tags(id: 1,'), first(sent, 'insert_reading_journal')]:
+        assert tags_in(q) == ['Fluff', 'Slow Burn']
+        for other in ['Heated Rivalry', 'A/B', '"A"', '"B"', 'Explicit', 'M/M', 'Major Character Death']:
+            assert other not in q
+
+
+def test_the_book_gets_only_the_kinds_of_ao3_tag_ticked_on_the_library_entries_page():
+    assert payload_for(work('1'), opts(bookWarnings=False))['bookTags'] is None
+    assert payload_for(work('1'), opts(bookAo3Tags=True, bookCharacters=True))['bookTags'] == ['A', 'B']
+    assert payload_for(work('1'), opts(bookAo3Tags=True, bookRating=True, bookAdditional=True))['bookTags'] == ['Explicit', 'M/M', 'Fluff']
+    # the journal's boxes say nothing about the book, and the book's nothing about the journal
+    assert payload_for(work('1'), opts(journalCharacters=True, bookWarnings=False))['bookTags'] is None
+    assert payload_for(work('1', bookmark_notes='x'), opts(bookAo3Tags=True, bookCharacters=True))['tags'] == ['Heated Rivalry']
+
+
+def test_the_kinds_ticked_are_sent_the_book_its_tags_the_journal_entry_its_own():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    sync(fake, MemoryStore(), bookAo3Tags=True, bookRating=True, bookRelationships=True, journalFandoms=False, journalCharacters=True).run([work('1')])
+    sent = sent_fields(fake)
+    upsert = first(sent, 'upsert_tags(id: 1,')
+    for tag in ['Explicit', 'M/M', 'A/B']: assert f'tag: "{tag}"' in upsert
+    for tag in ['Heated Rivalry', 'Fluff', '"A"']: assert tag not in upsert
+    note = first(sent, 'insert_reading_journal')
+    assert 'tag: "A"' in note
+    assert 'tag: "B"' in note
+    assert 'Heated Rivalry' not in note
+    assert 'Explicit' not in note
+
+
+def test_the_readers_bookmark_tags_are_spoilers_and_every_other_tag_never_on_the_journal_entry_and_the_book():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    # 'Fluff' is a bookmark tag and the fic's own AO3 tag too: the AO3 tag wins, so not a spoiler
+    fic = work('1', bookmark_tags=['dies at the end', 'fluff', '4 stars'])
+    sync(fake, MemoryStore(), bookmarkTags=True, bookBookmarkTags=True, bookAo3Tags=True, bookAdditional=True, journalAdditional=True,
+         useEntryTag=True, entryTag='fic').run([fic])
+    sent = sent_fields(fake)
+    for q in [first(sent, 'insert_reading_journal'), first(sent, 'upsert_tags(id: 1,')]:
+        assert 'tag: "dies at the end", category: "Tag", spoiler: true' in q
+        assert 'tag: "Fluff", category: "Tag", spoiler: false' in q
+        assert not re.search('tag: "fluff"', q)
+    assert 'tag: "fic", category: "Tag", spoiler: false' in first(sent, 'insert_reading_journal')
+    assert 'tag: "Heated Rivalry", category: "Tag", spoiler: false' in first(sent, 'insert_reading_journal')
+
+
+def test_a_bookmark_tag_already_on_the_book_is_marked_a_spoiler_and_only_that_when_tagged_again():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    fake.taggings = [
+        {'taggable_id': 1, 'spoiler': False, 'tag': {'tag': 'dies at the end', 'tag_category': {'category': 'Tag'}}},
+        {'taggable_id': 1, 'spoiler': True, 'tag': {'tag': 'my own', 'tag_category': {'category': 'Tag'}}},
+    ]
+    sync(fake, MemoryStore(), bookBookmarkTags=True).run([work('1', bookmark_tags=['dies at the end'])])
+    upsert = first(sent_fields(fake), 'upsert_tags')
+    assert 'tag: "dies at the end", category: "Tag", spoiler: true' in upsert
+    # a tag of the reader's own, not ours, keeps its mark
+    assert 'tag: "my own", category: "Tag", spoiler: true' in upsert
+
+
+def test_archive_warnings_go_under_content_warnings_in_hardcovers_own_name_for_it_unless_unticked():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    fake.taggings = [{'taggable_id': 1, 'spoiler': False, 'tag': {'tag': 'Major Character Death', 'tag_category': {'category': 'Content Warnings'}}}]
+    fake.books.append(book(2))
+    fake.tagCategories = [{'category': 'Genre', 'slug': 'genre'}, {'category': 'Content Warnings', 'slug': 'content-warning'}]
+    warnings = ['Graphic Depictions Of Violence', 'Major Character Death']
+    fic = work('1', warnings=warnings)
+    sync(fake, MemoryStore(), bookWarnings=True).run([fic, work('2', warnings=warnings)])
+    upsert = first(sent_fields(fake), 'upsert_tags(id: 1,')
+    assert 'tag: "Graphic Depictions Of Violence", category: "Content Warnings", spoiler: false' in upsert
+    # one already there is kept as it is, not sent twice
+    assert len(re.findall('Major Character Death', upsert)) == 1
+    # the category is read once a sync, however many books
+    assert len([r for r in fake.requests if 'tag_categories' in r['query']]) == 1
+    # and with no list to read, the name the page showed
+    other = FakeHardcover()
+    other.books = [book(1)]
+    sync(other, MemoryStore(), bookWarnings=True).run([fic])
+    assert 'category: "Content Warning", spoiler: false' in '\n'.join(other.mutations)
+    mature = work('1', warnings=['No Archive Warnings Apply'], tags={**work('1')['tags'], 'rating': 'Mature'})
+    assert payload_for(mature, opts(bookWarnings=True))['bookWarnings'] == []
+    assert payload_for(fic, opts(bookWarnings=False))['bookWarnings'] == []
+    # on to begin with - with an Explicit rating as a warning too
+    assert payload_for(fic, D)['bookWarnings'] == ['Explicit', *warnings]
+
+
+def test_every_request_hardcover_refused_goes_into_the_syncs_log():
+    fake = FakeHardcover()
+    lines: list = []
+    sync(fake, MemoryStore(), lines)
+    fake.on_failure('Hardcover request failed (insert_book): HTTP 400 - {"error":"Malformed request body"}')
+    assert lines == ['Hardcover request failed (insert_book): HTTP 400 - {"error":"Malformed request body"}']
+
+
+def test_the_spoilers_are_the_bookmark_tags_that_are_nothing_else():
+    fic = work('1', bookmark_tags=['dies at the end', 'fluff', 'fic', '4 stars', 'rec'])
+    assert payload_for(fic, opts(useEntryTag=True, entryTag='fic'))['spoilers'] == ['dies at the end']
+    assert is_spoiler(payload_for(fic, D), 'Dies At The End') is True
+    assert is_spoiler(payload_for(fic, D), 'Heated Rivalry') is False
+
+
+def test_the_fics_own_ao3_tags_go_on_its_journal_entry_only_when_asked():
+    assert payload_for(work('1'), D)['tags'] == ['Heated Rivalry']
+    assert payload_for(work('1'), opts(journalRelationships=True, journalCharacters=True, journalAdditional=True))['tags'] == \
+        ['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']
+
+
+def test_the_bookmark_tags_are_left_out_unless_asked_and_each_fandom_gets_a_list_when_asked():
+    payload = payload_for(work('1', bookmark_tags=['comfort']), opts(fandomLists=True))
+    assert payload['tags'] == ['Heated Rivalry']
+    assert payload['lists'] == ['Fanfiction', 'Heated Rivalry']
+
+
+def test_a_fic_is_matched_by_its_title_and_an_author_in_common():
+    assert same_book('Fic 1', ['author1'], work('1')) is True
+    assert same_book('fic  1', ['AUTHOR1'], work('1')) is True
+    assert same_book('Fic 1', ['someone else'], work('1')) is False
+    assert same_book('Another', ['author1'], work('1')) is False
+
+
+def test_a_value_is_written_into_a_query_with_bare_keys_and_escaped_strings():
+    assert gql({'name': 'A "quoted" list', 'ids': [1, 2], 'skip': hardcover.UNDEFINED}) == '{name: "A \\"quoted\\" list", ids: [1, 2]}'
+
+# endregion
+
+
+# region which fics
+
+def test_only_indexed_works_are_synced_recs_alone_when_asked_or_just_the_ticked_ones():
+    works = [work('1', bookmark_rec=True), work('2'), work('3', bookmark_type='series bookmark'), work('4', unindexed=True), work('5', placeholder=True)]
+    assert [w['id'] for w in works_to_sync(works, D)] == ['1', '2']
+    assert [w['id'] for w in works_to_sync(works, opts(scope='recs'))] == ['1']
+    assert [w['id'] for w in works_to_sync(works, opts(workIds=['2', '3']))] == ['2']
+
+
+def test_a_book_already_on_hardcover_with_no_description_gets_the_fics_once_without_counting_toward_the_50_a_day():
+    fake = FakeHardcover()
+    fake.books = [book(1, description=''), book(2, description='Written by a librarian.')]
+    fake.madeToday = 50  # the daily allowance spent: filling a description needs none of it
+    store = MemoryStore()
+    result = sync(fake, store).run([work('1'), work('2')])
+    filled = [q for q in fake.mutations if 'update_book(' in q]
+    assert len(filled) == 1
+    assert 'update_book(id: 1,' in filled[0]
+    assert 'A summary.' in filled[0]
+    assert 'book_category_id' not in filled[0]
+    assert result['describedIds'] == ['1']
+    assert result['booksMade'] == 0
+    file = file_in(store)
+    assert file['works']['1']['described'] is True
+    assert file['works']['2']['described'] is True
+
+    # syncing again asks nothing about either
+    asked = len(fake.requests)
+    sync(fake, store).run([work('1'), work('2')])
+    assert not any('description' in r['query'] for r in fake.requests[asked:])
+    assert len([q for q in fake.mutations if 'update_book(' in q]) == 1
+
+
+def test_a_book_already_on_hardcover_by_the_fics_author_is_filed_as_fan_fiction_and_one_by_someone_else_left_alone():
+    fake = FakeHardcover()
+    fake.books = [book(1, description='', category=1), book(2, description='', category=1)]
+    store = MemoryStore()
+    lines: list = []
+    # work 2's book is known from an earlier sync - but its author is not the fic's
+    store.files[sync_file_path(ACCOUNT['id'])] = json.dumps({'version': 1, 'account': ACCOUNT, 'lists': {}, 'authors': {}, 'works': {'2': {'book_id': 2}}})
+    fake.books[1]['authors'] = ['Someone Else']
+    result = sync(fake, store, lines).run([work('1'), work('2')])
+    edits = [q for q in sent_fields(fake) if q.startswith('update_book(')]
+    assert len(edits) == 1
+    assert 'update_book(id: 1,' in edits[0]
+    assert 'book_category_id: 5' in edits[0]
+    assert 'A summary.' in edits[0]
+    assert result['filedIds'] == ['1']
+    assert result['describedIds'] == ['1']
+    assert any('work 2: its book on Hardcover is not by author2' in line for line in lines)
+    assert file_in(store)['works']['2']['described'] is True
+
+
+def in_series(work_id: str, part: int | None = None, **extra) -> dict:
+    return work(work_id, series=[{'id': '55', 'title': 'The Saga', 'part': part if part is not None else int(work_id)}], **extra)
+
+
+def test_the_fics_series_is_added_to_a_book_of_the_same_author_with_none_and_checked_again_when_the_fic_changes():
+    fake = FakeHardcover()
+    fake.books = [book(1), book(2, inSeries=True)]
+    store = MemoryStore()
+    sync(fake, store, bookWarnings=False).run([in_series('1'), in_series('2')])
+
+    def edits():
+        return [q for q in sent_fields(fake) if 'update_book(' in q]
+
+    assert len(edits()) == 1
+    assert 'update_book(id: 1,' in edits()[0]
+    assert f"series: [{{series_id: {fake.series[0]['id']}, position: 1}}]" in edits()[0]
+    assert fake.inserted('insert_author') == 0  # the book's own author made the series
+
+    # unchanged: not looked at again; changed: looked at again
+    before = len(fake.requests)
+    sync(fake, store, bookWarnings=False).run([in_series('1'), in_series('2')])
+    assert not any('book_series' in r['query'] for r in fake.requests[before:])
+    sync(fake, store, bookWarnings=False).run([in_series('1', bookmark_notes='Changed my mind.'), in_series('2')])
+    assert any('book_series' in r['query'] for r in fake.requests[before:])
+
+
+def test_the_bar_moves_for_every_fic_every_step_is_named_and_a_wait_hardcover_asks_for_is_said():
+    fake = FakeHardcover()
+    fake.books = [book(n) for n in (1, 2, 3)]
+    lines: list = []
+    steps: list = []
+    sync(fake, MemoryStore(), lines, steps).run([work('1'), work('2'), work('3')])
+    assert [done for done, _, label in steps if label == 'Syncing profile entries'] == [1, 2, 3]
+    assert any(total == 0 and label == 'Reading what was synced before' for _, total, label in steps)
+    assert any(label.startswith('Syncing profile entries - reading') for _, _, label in steps)
+    fake.on_waiting(12)
+    assert lines[-1] == 'Hardcover asked FicFairy to slow down - waiting 12 seconds before carrying on.'
+    assert steps[-1] == [0, 0, 'Waiting 12 seconds - Hardcover asked FicFairy to slow down']
+
+
+def test_a_finished_fics_book_is_released_on_its_last_ao3_update_and_an_unfinished_one_has_no_date():
+    fake = FakeHardcover()
+    sync(fake, MemoryStore()).run([work('1', date_updated='14 Dec 2024'), work('2', chapters_published=1, chapters_total=None)])
+    made = [q for q in fake.mutations if 'insert_book(' in q]
+    assert 'release_date: "2024-12-14"' in next(q for q in made if '"Fic 1"' in q)
+    assert 'release_date' not in next(q for q in made if '"Fic 2"' in q)
+
+
+def test_a_made_book_goes_into_its_ao3_series_on_hardcover_one_made_before_else_a_new_one():
+    fake = FakeHardcover()
+    store = MemoryStore()
+    sync(fake, store).run([in_series('1', 1), in_series('2', 2)])
+    assert fake.inserted('insert_serie') == 1
+    series_id = fake.series[0]['id']
+    updates = [q for q in sent_fields(fake) if 'update_book(' in q]
+    assert any(f'series: [{{series_id: {series_id}, position: 1}}]' in q for q in updates)
+    assert any(f'series: [{{series_id: {series_id}, position: 2}}]' in q for q in updates)
+    assert file_in(store)['series'] == {'55': series_id}
+
+
+def test_an_explicit_rating_is_sent_as_a_content_warning_too():
+    assert payload_for(work('1', warnings=['Graphic Depictions Of Violence']), D)['bookWarnings'] == ['Explicit', 'Graphic Depictions Of Violence']
+    mature = payload_for(work('2', tags={**work('2')['tags'], 'rating': 'Mature'}), D)
+    assert mature['bookWarnings'] == []
+
+
+@pytest.mark.parametrize('chosen', [{}, {'workIds': ['1', '4', '5']}, {'workIds': ['4', '5']}])
+def test_a_work_without_an_index_entry_is_never_sent_to_hardcover_in_a_whole_sync_or_ticked(chosen):
+    index = [work('1'), work('4', unindexed=True), work('5', placeholder=True)]
+    fake = FakeHardcover()
+    fake.books = [book(1), book(4), book(5)]
+    store = MemoryStore()
+    result = sync(fake, store, **chosen).run(index)
+    asked = '\n'.join(r['query'] + json.dumps(r['variables']) for r in fake.requests)
+    assert not re.search('Fic 4|Fic 5|author4|author5', asked)
+    assert result['considered'] == (0 if 'workIds' in chosen and '1' not in chosen['workIds'] else 1)
+    text = store.files.get(sync_file_path(ACCOUNT['id']))
+    if text: assert '4' not in json.loads(text)['works']
+
+
+def test_fic_pages_are_made_for_recs_first_then_rated_fics_then_the_newest_bookmarks():
+    works = [work('1', date_bookmarked='2026-01-01'), work('2', date_bookmarked='2026-03-01'),
+             work('3', bookmark_tags=['4'], date_bookmarked='2026-01-02'), work('4', bookmark_rec=True, date_bookmarked='2025-01-01')]
+    assert [w['id'] for w in creation_order(works, D)] == ['4', '3', '2', '1']
+    assert [w['id'] for w in creation_order(works, opts(createOrder='oldest'))] == ['4', '1', '3', '2']
+
+# endregion
+
+
+# region filed as fan fiction
+
+def test_new_fic_pages_are_filed_the_way_hardcovers_own_fan_fiction_is():
+    assert filing_from([
+        {'literary_type_id': 1, 'editions': [{'reading_format_id': 4, 'edition_format': 'Web'}]},
+        {'literary_type_id': 1, 'editions': [{'reading_format_id': 4, 'edition_format': 'Web'}, {'reading_format_id': 1, 'edition_format': None}]},
+        {'literary_type_id': None, 'editions': []},
+    ]) == {'literary_type_id': 1, 'reading_format_id': 4, 'edition_format': 'Web'}
+    assert filing_from([]) == DEFAULT_FILING
+
+
+@pytest.mark.parametrize('late', ['update', 'later'])
+def test_a_new_books_page_address_is_saved_in_the_same_sync_though_creating_it_gave_none(late):
+    fake = FakeHardcover()
+    fake.slugLate = late
+    store = MemoryStore()
+    sync(fake, store).run([work('1')])
+    path = next(key for key in store.files if key.startswith('hardcover/'))
+    saved = json.loads(store.files[path])['works']['1']
+    assert saved['slug'] == f"fic-{saved['book_id']}"
+    # asked for by id only when the details' answer still had none
+    assert any('books(where: {id' in r['query'] for r in fake.requests) == (late == 'later')
+
+
+def test_a_fic_page_is_made_by_its_title_set_as_fan_fiction_with_its_description_and_said_if_it_did_not_take():
+    fake = FakeHardcover()
+    made = sync(fake, MemoryStore()).run([work('1')])
+    insert = next(q for q in fake.mutations if 'insert_book(' in q)
+    assert 'title: "Fic 1"' in insert
+    assert 'reading_format_id: 4' in insert
+    assert 'edition_format: "Web"' in insert
+    assert 'isbn' not in insert
+    update = next(q for q in fake.mutations if 'update_book(' in q)
+    assert f'book_category_id: {FAN_FICTION}' in update
+    assert 'description: "A summary.\\n\\n(Heated Rivalry fanfiction)"' in update
+    assert made['notFiled'] == []
+
+    fake.categoryAfterUpdate = 1
+    again = sync(fake, MemoryStore()).run([work('2')])
+    assert [p['id'] for p in again['notFiled']] == ['2']
+
+# endregion
+
+
+# region never the 51st new book
+
+def test_no_more_new_books_are_asked_for_than_are_left_of_the_50_a_day_and_the_rest_carry_on():
+    fake = FakeHardcover()
+    fake.madeToday = 48
+    fake.books = [{'id': 1, 'slug': 'on-hardcover', 'title': 'Fic 9', 'authors': ['author9']}]
+    store = MemoryStore()
+    result = sync(fake, store).run([work(i) for i in ['1', '2', '3', '4', '9']])
+    assert fake.inserted('insert_book') == 2
+    assert result['booksMade'] == 2
+    assert result['limitReached'] is True
+    assert len(result['waiting']) == 2
+    # the fic already on Hardcover was still synced
+    assert file_in(store)['works']['9']['book_id'] == 1
+    assert len(file_in(store)['works']['9']['syncs']) == 1
+
+
+def test_the_fic_pages_this_library_made_in_the_last_day_count_too_and_the_larger_count_is_taken():
+    fake = FakeHardcover()
+    fake.madeToday = 0
+    store = MemoryStore()
+    a_minute_ago = hardcover.iso_time(1798459200000 - 60_000)
+    recent = {str(100 + i): {'book_id': i + 1, 'created_at': a_minute_ago} for i in range(50)}
+    store.write(sync_file_path(ACCOUNT['id']), json.dumps({'account': ACCOUNT, 'works': recent, 'lists': {}, 'authors': {}}))
+    result = sync(fake, store).run([work('1')])
+    assert fake.inserted('insert_book') == 0
+    assert [w['id'] for w in result['waiting']] == ['1']
+
+
+def test_fic_pages_stop_being_made_at_once_when_hardcover_says_throttled_and_it_is_never_asked_again():
+    fake = FakeHardcover()
+    fake.throttleAfter = 1
+    result = sync(fake, MemoryStore()).run([work(i) for i in ['1', '2', '3', '4']])
+    assert fake.inserted('insert_book') == 2
+    assert result['booksMade'] == 1
+    assert result['limitReached'] is True
+    assert len(result['waiting']) == 3
+
+
+def test_no_fic_pages_are_made_when_not_asked_and_the_fics_not_on_hardcover_are_listed():
+    fake = FakeHardcover()
+    result = sync(fake, MemoryStore(), create=False).run([work('1')])
+    assert fake.inserted('insert_book') == 0
+    assert [w['error'] for w in result['waiting']] == ['not on Hardcover']
+
+# endregion
+
+
+# region the profile entry, and syncing again
+
+def test_a_new_entry_is_marked_read_as_an_import_at_the_privacy_asked_for_with_its_note_and_lists():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    result = sync(fake, store, entryPrivacy=2).run([work('1', bookmark_tags=['5'], bookmark_notes='yes')])
+    every = '\n'.join(fake.mutations)
+    assert 'insert_user_book(object: {book_id: 1, status_id: 3, rating: 5, privacy_setting_id: 2, imported: true})' in every
+    assert 'insert_reading_journal(' in every
+    assert 'entry: "yes"' in every
+    assert 'privacy_setting_id: 3' in every
+    assert '{tag: "Heated Rivalry", category: "Tag", spoiler: false}' in every
+    assert '{tag: "fic"' not in every
+    assert fake.inserted('insert_list_book') == 1
+    assert result['made'] == 1
+    file = file_in(store)
+    assert is_sync_file(file)
+    assert file['works']['1']['syncs'][0]['did'] == 'made'
+    assert file['lists']['Fanfiction']
+
+
+def test_a_fic_whose_data_has_not_changed_is_passed_over_without_asking_hardcover_about_it():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    sync(fake, store).run([work('1')])
+    fake.requests = []
+    result = sync(fake, store).run([work('1')])
+    assert result['unchanged'] == 1
+    assert fake.requests == []
+
+
+EVERY_BOOK_KIND = dict(bookAo3Tags=True, bookFandoms=True, bookRelationships=True, bookCharacters=True, bookAdditional=True)
+
+
+def test_the_fics_own_tags_go_on_its_book_only_when_asked_keeping_the_accounts_tags_and_once():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    fake.taggings = [
+        {'taggable_id': 1, 'spoiler': False, 'tag': {'tag': 'Romance', 'tag_category': {'category': 'Genre'}}},
+        {'taggable_id': 1, 'spoiler': False, 'tag': {'tag': 'fluff', 'tag_category': {'category': 'Tag'}}},
+    ]
+    store = MemoryStore()
+    sync(fake, store, bookWarnings=False).run([work('1')])
+    assert fake.inserted('upsert_tags') == 0
+    assert not any('taggings(' in r['query'] for r in fake.requests)
+
+    fake.requests = []
+    lines: list = []
+    sync(fake, store, lines, **EVERY_BOOK_KIND, bookWarnings=False).run([work('1')])
+    upsert = next(q for q in fake.mutations if 'upsert_tags(' in q)
+    assert 'upsert_tags(id: 1, type: "Book"' in upsert
+    for tag in ['Romance', 'Heated Rivalry', 'A/B', 'A', 'B']: assert f'tag: "{tag}"' in upsert
+    # the account's own Fluff is kept as it was, not sent twice
+    assert len(re.findall('luff', upsert)) == 1
+    # the rating, warnings and categories are not tags
+    assert 'Explicit' not in upsert
+    assert 'M/M' not in upsert
+    assert 'tags' in next(line for line in lines if line.startswith('work 1:'))
+
+    fake.requests = []
+    assert sync(fake, store, **EVERY_BOOK_KIND, bookWarnings=False).run([work('1')])['unchanged'] == 1
+    assert fake.requests == []
+
+
+def test_every_fic_is_set_to_the_status_chosen_once_and_read_the_default_changes_no_fingerprint():
+    fake = FakeHardcover()
+    fake.books = [book(1), book(2)]
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    store = MemoryStore()
+    sync(fake, store, status=4).run([work('1'), work('2')])
+    assert 'status_id: 4' in next(q for q in fake.mutations if 'insert_user_book(' in q)
+    assert 'update_user_book(id: 50, object: {status_id: 4}' in next(q for q in fake.mutations if 'update_user_book(' in q)
+    # moved back by hand on Hardcover: a sync with nothing new to say leaves it
+    fake.userBooks[0]['status_id'] = 3
+    fake.requests = []
+    sync(fake, store, status=4, rate=False).run([work('1')])
+    assert fake.inserted('update_user_book') == 0
+
+    # Read adds nothing to what was sent, so a library synced before the choice is not sent again
+    read = MemoryStore()
+    sync(fake, read).run([work('1')])
+    fake.requests = []
+    assert sync(fake, read, status=3).run([work('1')])['unchanged'] == 1
+
+
+def test_a_fics_own_tags_are_listed_in_ao3s_order_each_once():
+    assert fic_tags_of(work('1', fandoms=['Heated Rivalry', 'heated rivalry'])) == ['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']
+    assert payload_for(work('1'), opts(bookWarnings=False))['bookTags'] is None
+
+
+def test_the_book_gets_the_fics_own_tags_bookmark_tags_and_custom_tags_as_chosen_never_a_rating_or_rec_each_once():
+    fic = work('1', bookmark_rec=True, bookmark_tags=['comfort', '4 stars', 'rec', 'fluff'])
+    assert payload_for(fic, opts(**EVERY_BOOK_KIND, bookmarkTags=True))['bookTags'] == ['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']
+    assert payload_for(fic, opts(**EVERY_BOOK_KIND, bookBookmarkTags=True))['bookTags'] == ['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff', 'comfort']
+    assert payload_for(fic, opts(bookBookmarkTags=True))['bookTags'] == ['comfort', 'fluff']
+    assert payload_for(fic, opts(useBookTags=True, bookCustomTags='fanfic, comfort'))['bookTags'] == ['fanfic', 'comfort']
+    # the journal's bookmark tags box says nothing about the book
+    assert payload_for(fic, opts(bookmarkTags=True, bookWarnings=False))['bookTags'] is None
+
+
+def test_a_synced_fics_book_page_address_is_fetched_when_saved_without_one_and_nothing_asked_once_known():
+    fake = FakeHardcover()
+    fake.books = [{'id': 1, 'slug': '', 'title': 'Fic 1', 'authors': ['author1']}]
+    store = MemoryStore()
+    sync(fake, store).run([work('1')])
+    path = next(key for key in store.files if key.startswith('hardcover/'))
+    assert not json.loads(store.files[path])['works']['1'].get('slug')
+
+    fake.books[0]['slug'] = 'fic-1'
+    fake.requests = []
+    sync(fake, store).run([work('1')])
+    assert json.loads(store.files[path])['works']['1']['slug'] == 'fic-1'
+    assert len(fake.requests) == 1
+
+    fake.requests = []
+    sync(fake, store).run([work('1')])
+    assert fake.requests == []
+
+
+def test_only_fics_not_yet_on_the_profile_are_added_when_asked_skipping_any_with_a_status_or_a_journal_entry():
+    fake = FakeHardcover()
+    fake.books = [book(n) for n in (1, 2, 3, 4)]
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 1, 'rating': None, 'privacy_setting_id': 3}]
+    fake.journaled = [2]
+    lines: list = []
+    result = sync(fake, MemoryStore(), lines, onlyNew=True).run([work('1'), work('2'), work('3'), work('4')])
+    assert result['skipped'] == 2
+    assert result['skippedIds'] == ['1', '2']
+    assert result['made'] == 2
+    assert '2 skipped (already in your Hardcover).' in lines
+    every = '\n'.join(fake.mutations)
+    assert 'book_id: 1,' not in every
+    assert 'book_id: 2,' not in every
+    assert fake.inserted('insert_user_book') == 2
+    # and the books were looked for once, not again for the fics left
+    assert len([r for r in fake.requests if 'books(where: {title' in r['query']]) == 1
+
+
+def noted(work_id: str) -> dict:
+    return work(work_id, bookmark_notes='yes', bookmark_tags=['comfort'])
+
+
+def test_the_tags_of_a_fic_already_on_the_profile_are_left_when_asked_and_a_new_one_still_tagged():
+    fake = FakeHardcover()
+    fake.books = [book(n) for n in (1, 2, 3)]
+    # 1 is in the library, 2 has only a journal entry of the reader's, 3 is new to the profile
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    fake.journaled = [2]
+    sync(fake, MemoryStore(), keepBookTags=True, keepJournalTags=True, **EVERY_BOOK_KIND, bookBookmarkTags=True, bookmarkTags=True) \
+        .run([noted('1'), noted('2'), noted('3')])
+    notes = [q for q in sent_fields(fake) if 'insert_reading_journal' in q]
+    assert len(notes) == 3
+    assert 'tags: []' in next(q for q in notes if 'book_id: 1,' in q)
+    assert 'tags: []' in next(q for q in notes if 'book_id: 2,' in q)
+    assert 'tag: "comfort"' in next(q for q in notes if 'book_id: 3,' in q)
+    upserts = [q for q in sent_fields(fake) if 'upsert_tags' in q]
+    assert len(upserts) == 1
+    assert 'upsert_tags(id: 3,' in upserts[0]
+
+
+def test_only_the_tags_asked_to_be_kept_are_kept_a_fic_there_can_keep_its_journal_tags_and_still_get_book_tags():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    sync(fake, MemoryStore(), keepJournalTags=True, **EVERY_BOOK_KIND, bookmarkTags=True).run([noted('1')])
+    sent = sent_fields(fake)
+    assert 'tags: []' in first(sent, 'insert_reading_journal')
+    assert len([q for q in sent if 'upsert_tags(id: 1,' in q]) == 1
+
+
+def test_a_books_tags_are_kept_and_the_journal_entry_still_tagged_when_only_the_books_are_to_be_kept():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    sync(fake, MemoryStore(), keepBookTags=True, **EVERY_BOOK_KIND, bookmarkTags=True).run([noted('1')])
+    sent = sent_fields(fake)
+    assert 'tag: "comfort"' in first(sent, 'insert_reading_journal')
+    assert [q for q in sent if 'upsert_tags' in q] == []
+
+
+def test_the_tags_held_back_are_added_once_new_tags_may_be_and_what_was_tagged_is_left_alone():
+    fake = FakeHardcover()
+    fake.books = [book(1), book(2)]
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    fake.taggings = [{'taggable_id': 1, 'spoiler': False, 'tag': {'tag': 'Heated Rivalry', 'tag_category': {'category': 'Tag'}}}]
+    store = MemoryStore()
+    chosen = dict(**EVERY_BOOK_KIND, bookBookmarkTags=True, bookmarkTags=True)
+    sync(fake, store, **chosen, keepBookTags=True, keepJournalTags=True).run([noted('1'), noted('2')])
+    # held again: nothing to send while the setting stays
+    fake.userBooks.append({'id': 51, 'book_id': 2, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3})
+    fake.requests = []
+    again = sync(fake, store, **chosen, keepBookTags=True, keepJournalTags=True).run([noted('1'), noted('2')])
+    assert again['unchanged'] == 2
+    assert fake.mutations == []
+    # allowed again: fic 1 gets the tags held back - only those not on Hardcover already - and fic 2 nothing new
+    fake.requests = []
+    sync(fake, store, **chosen).run([noted('1'), noted('2')])
+    sent = sent_fields(fake)
+    assert 'tag: "comfort"' in first(sent, 'update_reading_journal(')
+    assert len([q for q in sent if 'update_reading_journal(' in q]) == 1
+    upserts = [q for q in sent if 'upsert_tags' in q]
+    assert len(upserts) == 1
+    assert 'upsert_tags(id: 1,' in upserts[0]
+    assert 'tag: "Heated Rivalry"' in upserts[0]
+    assert 'tag: "Fluff"' in upserts[0]
+    assert 'tag: "comfort"' in upserts[0]
+    assert len(re.findall('Heated Rivalry', upserts[0])) == 1
+
+
+def test_the_syncs_own_note_on_a_fic_already_there_is_updated_without_touching_its_tags_when_asked():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    sync(fake, store).run([work('1', bookmark_notes='first')])
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    fake.requests = []
+    sync(fake, store, keepJournalTags=True).run([work('1', bookmark_notes='second')])
+    update = next(q for q in fake.mutations if 'update_reading_journal(' in q)
+    assert 'entry: "second"' in update
+    assert 'tags' not in update
+
+
+def test_fics_already_on_the_profile_are_updated_by_default():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 1, 'rating': None, 'privacy_setting_id': 3}]
+    fake.journaled = [1]
+    result = sync(fake, MemoryStore()).run([work('1')])
+    assert result['skipped'] == 0
+    assert result['updated'] == 1
+    assert not any('distinct_on' in r['query'] for r in fake.requests)
+
+
+def test_the_star_rating_follows_the_bookmarks_rating_tag_and_a_hand_set_one_is_left_while_it_does_not_change():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    sync(fake, store, journal=False).run([work('1', bookmark_tags=['4 stars'])])
+    assert 'rating: 4' in '\n'.join(fake.mutations)
+    # rated 3 by hand on Hardcover: kept while the tag still says 4
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': 3, 'privacy_setting_id': 3}]
+    fake.requests = []
+    assert sync(fake, store, journal=False).run([work('1', bookmark_tags=['4 stars'])])['unchanged'] == 1
+    assert fake.mutations == []
+    # the tag changed to 5: the rating follows
+    result = sync(fake, store, journal=False).run([work('1', bookmark_tags=['⭐️⭐️⭐️⭐️⭐️'])])
+    assert 'update_user_book(id: 50, object: {rating: 5}' in next(q for q in fake.mutations if 'update_user_book' in q)
+    assert result['updated'] == 1
+    # and from 5 to 4.5
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': 5, 'privacy_setting_id': 3}]
+    fake.requests = []
+    sync(fake, store, journal=False).run([work('1', bookmark_tags=['4.5'])])
+    assert 'rating: 4.5' in next(q for q in fake.mutations if 'update_user_book' in q)
+
+
+def test_only_what_changed_is_updated_and_read_is_never_set_again_on_an_entry_already_read():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    sync(fake, store, journal=False).run([work('1')])
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    fake.requests = []
+    result = sync(fake, store, journal=False).run([work('1', bookmark_tags=['4 stars'])])
+    update = next(q for q in fake.mutations if 'update_user_book' in q)
+    assert 'rating: 4' in update
+    assert 'status_id' not in update
+    assert 'private_notes' not in update
+    assert fake.inserted('insert_user_book') == 0
+    assert result['updated'] == 1
+    assert [s['did'] for s in file_in(store)['works']['1']['syncs']] == ['made', 'updated']
+
+
+def test_the_journal_entry_is_updated_in_place_when_the_comment_changes_leaving_the_private_notes_alone():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    sync(fake, store).run([work('1', bookmark_notes='first')])
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    fake.requests = []
+    sync(fake, store).run([work('1', bookmark_notes='second')])
+    every = '\n'.join(fake.mutations)
+    assert 'update_reading_journal(' in every
+    assert 'entry: "second"' in every
+    assert 'private_notes' not in every
+    assert fake.inserted('insert_reading_journal') == 0
+
+
+def test_the_journal_entry_is_written_at_the_privacy_asked_for_and_updated_when_that_changes():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    sync(fake, store).run([work('1', bookmark_notes='yes')])
+    assert 'privacy_setting_id: 3' in next(q for q in fake.mutations if 'insert_reading_journal' in q)
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    fake.requests = []
+    sync(fake, store, journalPrivacy=1).run([work('1', bookmark_notes='yes')])
+    assert 'privacy_setting_id: 1' in next(q for q in fake.mutations if 'update_reading_journal' in q)
+    assert 'update_user_book' not in '\n'.join(fake.mutations)
+
+
+def test_no_journal_entry_is_written_when_none_is_asked_for():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    sync(fake, MemoryStore(), journal=False).run([work('1', bookmark_notes='yes')])
+    every = '\n'.join(fake.mutations)
+    assert 'reading_journal' not in every
+    assert 'private_notes' not in every
+
+
+def test_a_fic_leaves_the_rec_list_it_was_put_on_once_no_longer_a_rec_and_no_other_list():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    sync(fake, store).run([work('1', bookmark_rec=True)])
+    fake.userBooks = [{'id': 50, 'book_id': 1, 'status_id': 3, 'rating': None, 'privacy_setting_id': 3}]
+    listed = file_in(store)['works']['1']['list_books']
+    fake.listBooks = [{'id': list_book, 'list_id': int(list_id), 'book_id': 1} for list_id, list_book in listed.items()]
+    fake.requests = []
+    sync(fake, store).run([work('1', bookmark_rec=False)])
+    deletes = re.findall(r'delete_list_book\(id: \d+\)', '\n'.join(fake.mutations))
+    rec_list = file_in(store)['lists']['Fanfiction recs']
+    assert deletes == [f'delete_list_book(id: {listed[str(rec_list)]})']
+
+
+def test_every_request_keeps_within_hardcovers_burst():
+    fake = FakeHardcover()
+    fake.books = [{'id': i + 1, 'slug': f'f{i}', 'title': f'Fic {i + 1}', 'authors': [f'author{i + 1}']} for i in range(30)]
+    sync(fake, MemoryStore()).run([work(str(b['id'])) for b in fake.books])
+    for request in fake.requests:
+        fields = len(re.findall(r'm\d+: ', request['query'])) or 1 if request['query'].startswith('mutation') else 1
+        assert fields <= 10
+        assert request['cost'] == fields
+
+# endregion
+
+
+# region stopping, and the file
+
+class Stops(FakeHardcover):
+    """Hardcover, until the sync is stopped after a number of requests."""
+
+    def __init__(self, after: int):
+        super().__init__()
+        self.after = after
+
+    def query(self, query, variables=None, cost=1):
+        if len(self.requests) >= self.after: raise hardcover.HardcoverStopped()
+        return super().query(query, variables, cost)
+
+
+def test_a_stopped_sync_says_so_keeps_what_it_did_and_is_judged_stopped():
+    fake = Stops(after=6)
+    fake.books = [book(n) for n in (1, 2, 3)]
+    store = MemoryStore()
+    lines: list = []
+    result = sync(fake, store, lines).run([work('1'), work('2'), work('3')])
+    assert lines[-1] == 'Stopped. Everything synced so far is kept.'
+    assert result['finished'] is False
+    assert hardcover.sync_status(result) == 'stopped'
+    # the file is still written, with the sync's summary as its last
+    assert file_in(store)['last']['finished'] is False
+
+
+def test_the_sync_file_is_written_with_one_space_indents_as_the_page_wrote_it():
+    fake = FakeHardcover()
+    fake.books = [book(1)]
+    store = MemoryStore()
+    sync(fake, store).run([work('1')])
+    text = store.files[sync_file_path(ACCOUNT['id'])]
+    assert text.startswith('{\n "version": 1,\n "account": {\n  "id": 7,')
+    assert not text.endswith('\n')
+
+
+def test_a_damaged_sync_file_starts_afresh_and_keeps_only_entries_with_a_book():
+    account = {'id': 7, 'username': 'reader'}
+    assert hardcover.read_sync_file('{not json', account) == hardcover.empty_sync_file(account)
+    read = hardcover.read_sync_file(json.dumps({'works': {'1': {'book_id': 5}, '2': {'book_id': '5'}, '3': None}, 'lists': [], 'last': {'at': 'x'}}), account)
+    assert list(read['works']) == ['1']
+    assert read['lists'] == {}
+    assert read['last'] == {'at': 'x'}
+
+# endregion

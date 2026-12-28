@@ -1,11 +1,10 @@
 import { Component, computed, inject, input, output, signal } from '@angular/core';
-import { HardcoverApi, HardcoverBrowser, HardcoverSession, HardcoverStopped, MEMBERSHIP_URL } from './hardcover';
+import { HardcoverApi, HardcoverBrowser, HardcoverSession, MEMBERSHIP_URL } from './hardcover';
 import { HardcoverState } from './hardcover-state';
 import {
   CreateOrder,
   DAILY_NEW_BOOKS,
   DEFAULT_SYNC_OPTIONS,
-  HardcoverSync,
   PRIVACY,
   Privacy,
   READING_STATUSES,
@@ -21,13 +20,15 @@ import {
   worksToSync,
 } from './hardcover-sync';
 import { DummyData } from './dummy-data';
-import { Jobs } from './jobs';
+import { JobEvent, Jobs } from './jobs';
+import { DropboxSession } from './dropbox';
+import { DropboxLibraryStore, LibraryStore, StorageRequest } from './library-store';
+import { HelperConnection } from './helper-connection';
+import { savedRunLogLines, savedTrimOldRunLogs } from './run-logs';
 import { Library } from './library';
 import { ProgressBar } from './progress-bar';
 import { VisitLog } from './visit-log';
 import { safeGet, safeSet } from './storage';
-import { SyncRecorder, syncStatus } from './hardcover-history';
-import { LibraryFreshness } from './freshness';
 
 const OPTIONS_KEY = 'ao3.hardcoverOptions';
 
@@ -66,9 +67,10 @@ function savedOptions(): SyncOptions {
 /**
  * The Sync with Hardcover window: signing in, the options, the sync itself and how it went.
  *
- * The sync runs in this page (`HardcoverSync`), straight to Hardcover - it reads only the index
- * the page already holds and writes only `hardcover/<account>.json`. Never alongside a run: it
- * will not start while one is going, and runs are held while it goes (`HardcoverState.busy`).
+ * The sync runs on the helper (`run_hardcover`), as a run does - one at a time with them, in
+ * History, and able to carry on in the background on the hosted copy with a library in Dropbox.
+ * This window asks the options, lends the Hardcover sign-in, sends the works from the index the
+ * page holds, and follows the sync's account; it writes only `hardcover/<account>.json`.
  */
 @Component({
   selector: 'app-hardcover-dialog',
@@ -84,7 +86,8 @@ export class HardcoverDialog {
   private readonly jobs = inject(Jobs);
   private readonly visit = inject(VisitLog);
   private readonly dummyData = inject(DummyData);
-  private readonly freshness = inject(LibraryFreshness);
+  private readonly dropbox = inject(DropboxSession);
+  private readonly connection = inject(HelperConnection);
 
   /** the works ticked on the Works tab, by number; null syncs the whole index */
   readonly workIds = input<string[] | null>(null);
@@ -102,7 +105,23 @@ export class HardcoverDialog {
   protected readonly lines = signal<string[]>([]);
   protected readonly progress = signal<{ percent: number | null; caption: string }>({ percent: null, caption: '' });
   protected readonly result = signal<SyncResult | null>(null);
-  private stopping = false;
+  /** the sync going on the helper, followed by this window */
+  private jobId = '';
+  private closeStream: (() => void) | null = null;
+  private readonly handled = new Set<string>();
+  private storageQueue: Promise<void> = Promise.resolve();
+  /** whether to carry on with the page closed: the hosted copy, with a library in Dropbox */
+  protected readonly background = signal(false);
+  /** the sync being followed was started in the background, so the window may be left */
+  protected readonly backgroundRun = signal(false);
+  protected readonly offersBackground = computed(() => !this.connection.isLocal() && !this.connection.guest());
+  protected readonly backgroundBlocked = computed(() => {
+    if (!(this.library.store() instanceof DropboxLibraryStore)) {
+      return 'Only for a library in Dropbox: a folder on this computer can only be reached while this page is open.';
+    }
+    if (this.dropbox.status() !== 'signed-in') return 'Sign in to Dropbox first.';
+    return '';
+  });
 
   protected readonly ticked = computed(() => this.workIds()?.length ?? 0);
   /** the options, a page at a time: which fics, the library entry, lists, then a review and Start */
@@ -231,8 +250,19 @@ export class HardcoverDialog {
   );
 
   constructor() {
+    // a sync already going on the helper - one left in the background - is followed again,
+    // its account replayed from the start
+    const lent = this.session.lentTo();
+    const going = lent && this.jobs.activeRuns().some((run) => run.id === lent);
+    if (going) {
+      this.backgroundRun.set(true);
+      this.follow(lent, null);
+      return;
+    }
+    // a sync over since: its sign-in comes back first
+    if (lent) void this.session.collect().then(() => { if (this.session.status() === 'signed-in') void this.check(); });
     // a membership can end: checked again whenever the window opens signed in
-    if (this.session.status() === 'signed-in') void this.check();
+    else if (this.session.status() === 'signed-in') void this.check();
   }
 
   protected next(): void {
@@ -286,7 +316,7 @@ export class HardcoverDialog {
   }
 
   private api(): HardcoverApi {
-    return new HardcoverApi(this.session, this.browser, () => this.stopping);
+    return new HardcoverApi(this.session, this.browser);
   }
 
   private async check(): Promise<void> {
@@ -301,71 +331,131 @@ export class HardcoverDialog {
     }
   }
 
+  /**
+   * Start the sync on the helper (`run_hardcover`): the sign-in is lent to it for the sync, the
+   * works go from the index this page holds, and the window follows it as a run's does.
+   */
   protected async start(): Promise<void> {
     const store = this.library.store();
     if (!this.canStart() || !store) return;
-    this.stopping = false;
     this.problem.set('');
     this.lines.set([]);
+    this.result.set(null);
     this.stage.set('running');
     this.state.busy.set(true);
+    this.progress.set({ percent: null, caption: 'Starting...' });
     const options = { ...this.options(), workIds: this.workIds() };
-    let record: SyncRecorder | null = null;
-    let sync: HardcoverSync | null = null;
-    let api: HardcoverApi | null = null;
-    const say = (text: string) => {
-      this.lines.update((lines) => [...lines, text]);
-      record?.line(text, sync?.summary, api?.sent ?? 0);
-    };
-    this.visit.note(`Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : options.scope})`);
+    // the reading history stays behind: the sync reads only the newest reading
+    const works = this.coveredWorks().map(({ indexes: _history, ...work }) => (void _history, work as Record<string, unknown>));
+    const background = this.background() && !this.backgroundBlocked();
+    const logLines = savedRunLogLines();
+    const trimLogs = savedTrimOldRunLogs();
+    this.visit.note(`Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : options.scope}${background ? ', in the background' : ''})`);
     try {
-      api = this.api();
-      // a refusal during the account check is said too; the sync takes it over from here
-      api.onFailure = say;
-      // checked at every sync, not only at sign-in
-      const account = await this.session.checkAccount(api);
-      if (!account.allowed) {
-        this.stage.set('options');
-        return;
-      }
-      // written down before the first request that changes anything, as a run is - History lists it
-      record = new SyncRecorder(store, account.username, options);
-      this.freshness.takenIn(record.id);
-      await record.begin();
-      sync = new HardcoverSync(api, store, account, options, {
-        line: say,
-        progress: (done, total, label) =>
-          this.progress.set({ percent: total ? Math.round((done / total) * 100) : null, caption: total ? `${label} (${done} of ${total})` : `${label}...` }),
-      });
-      this.progress.set({ percent: null, caption: 'Starting...' });
-      const result = await sync.run(this.library.worksById().values());
-      this.result.set(result);
-      say(`Done - ${api.sent} requests sent to Hardcover.`);
-      await record.end(syncStatus(result), result, api.sent);
-      this.visit.note(`Hardcover: sync ended - ${result.made} added, ${result.updated} updated, ${result.waiting.length} waiting, ${result.failures.length} failed`);
+      const jobId = await this.session.lend((hardcover) =>
+        this.jobs.startHardcover({
+          options: options as unknown as Record<string, unknown>,
+          works,
+          background,
+          hardcover,
+          dropbox: background ? this.dropbox.handover() : null,
+          ...(this.connection.isLocal() || logLines === null ? {} : { runLogMaxLines: logLines }),
+          ...(this.connection.isLocal() || trimLogs === null ? {} : { trimOldRunLogs: trimLogs }),
+        }),
+      );
+      this.backgroundRun.set(background);
+      void this.jobs.refreshActiveRuns();
+      this.follow(jobId, store);
     } catch (error) {
-      const stopped = error instanceof HardcoverStopped;
-      const message = error instanceof Error ? error.message : String(error);
-      if (!stopped) {
-        this.problem.set(`The sync stopped: ${message}`);
-        this.visit.note('Hardcover: sync failed');
-      }
-      if (sync) this.result.set(sync.summary);
-      await record?.end(stopped ? 'stopped' : 'failed', sync?.summary ?? null, api?.sent ?? 0, stopped ? '' : `The sync stopped: ${message}`);
-    } finally {
-      if (sync?.syncFile) this.state.take([sync.syncFile]);
-      if (record) this.jobs.forgetHistory();
+      this.problem.set(`The sync could not start: ${error instanceof Error ? error.message : String(error)}`);
       this.state.busy.set(false);
-      this.stage.set('done');
+      this.stage.set('options');
     }
   }
 
-  protected stop(): void {
-    this.stopping = true;
+  /** a sync going on the helper: its account, read from the start (a background one's replayed) */
+  private follow(jobId: string, store: LibraryStore | null): void {
+    this.jobId = jobId;
+    this.stage.set('running');
+    this.state.busy.set(true);
+    this.closeStream?.();
+    this.closeStream = this.jobs.stream(
+      jobId,
+      (event) => this.onEvent(event, store),
+      () => void this.ended(store),
+    );
+  }
+
+  private onEvent(event: JobEvent, store: LibraryStore | null): void {
+    switch (event.type) {
+      case 'storage': {
+        // a sync this page started reaches the library through it, as a run does
+        const request = event as unknown as StorageRequest;
+        if (!store || !this.jobId || this.handled.has(request.id)) return;
+        this.handled.add(request.id);
+        const jobId = this.jobId;
+        this.storageQueue = this.storageQueue.then(() => this.jobs.answerStorage(jobId, request, store));
+        return;
+      }
+      case 'message':
+        if (event.text) this.lines.update((lines) => [...lines, event.text!]);
+        return;
+      case 'hardcoverProgress': {
+        const total = event.total ?? 0;
+        const done = event.done ?? 0;
+        const label = event.label ?? '';
+        this.progress.set({ percent: total ? Math.round((done / total) * 100) : null, caption: total ? `${label} (${done} of ${total})` : `${label}...` });
+        return;
+      }
+      case 'hardcoverResult':
+        this.result.set(event.result as SyncResult);
+        return;
+      case 'failed':
+        this.problem.set(event.signInEnded ? 'Hardcover ended the sign-in. Please sign in again.' : event.error ?? 'The sync stopped.');
+        this.visit.note('Hardcover: sync failed');
+        return;
+      case 'finished':
+        if (event.cancelled) this.visit.note('Hardcover: sync stopped');
+        return;
+    }
+  }
+
+  /** the event stream ended: the sync is over (or the helper went away) - take back the sign-in */
+  private async ended(store: LibraryStore | null): Promise<void> {
+    const jobId = this.jobId;
+    this.closeStream = null;
+    if (!jobId) return;
+    await this.storageQueue;
+    const result = this.result();
+    if (result) this.visit.note(`Hardcover: sync ended - ${result.made} added, ${result.updated} updated, ${result.waiting.length} waiting, ${result.failures.length} failed`);
+    await this.session.collect();
+    await this.state.load(store ?? this.library.store());
+    this.jobs.forgetHistory();
+    void this.jobs.refreshActiveRuns();
+    this.state.busy.set(false);
+    this.stage.set('done');
+  }
+
+  protected async stop(): Promise<void> {
+    if (!this.jobId) return;
+    try {
+      await this.jobs.cancel(this.jobId);
+    } catch {
+      // the stream ending says how it went
+    }
+  }
+
+  /** a background sync goes on without this window: closing it stops nothing */
+  protected leaveInBackground(): void {
+    this.closeStream?.();
+    this.closeStream = null;
+    this.state.busy.set(false);
+    this.closed.emit();
   }
 
   protected close(): void {
     if (this.stage() === 'running') return;
+    this.closeStream?.();
     this.closed.emit();
   }
 }

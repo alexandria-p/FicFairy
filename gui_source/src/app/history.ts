@@ -29,7 +29,7 @@ import { DummyData } from './dummy-data';
 import { DebugMode } from './debug-mode';
 import { ProgressBar } from './progress-bar';
 import { HISTORY_LIMIT } from './library-store';
-import { isHardcoverRun, syncGoingHere, syncSettings } from './hardcover-history';
+import { isHardcoverRun, syncSettings } from './hardcover-history';
 import type { SyncProblem } from './hardcover-sync';
 
 
@@ -285,8 +285,6 @@ export class History {
       case 'failed':
         return 'Failed';
       case 'running':
-        // a Hardcover sync is the page's: only the page writing it knows it is going
-        if (isHardcoverRun(run)) return syncGoingHere(run.id) ? 'Running' : 'Running - in another tab, or the page was closed';
         // only the helper can say a run is really going; a record can only say it started
         if (!this.jobs.isThisHelpers(run)) return 'Running on another helper';
         return this.activeRuns().some((active) => active.id === run.id)

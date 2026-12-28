@@ -251,3 +251,39 @@ describe('Jobs.loadRetryableRun', () => {
     expect(sent[0].map((r) => r.id)).toEqual(['b', 'a']);
   });
 });
+
+describe('Sync with Hardcover on the helper', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('starts the sync with the sign-in in the request, and says a run already going', async () => {
+    const fetching = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      return body.works.length
+        ? new Response(JSON.stringify({ jobId: 'job-1' }), { status: 202 })
+        : new Response(JSON.stringify({ error: 'busy', activeJob: 'other' }), { status: 409 });
+    });
+    vi.stubGlobal('fetch', fetching);
+    const start = (works: Record<string, unknown>[]) =>
+      new Jobs().startHardcover({ options: {}, works, background: false, hardcover: { refreshToken: 'refresh-1', clientId: 'c' } });
+
+    expect(await start([{ id: '1' }])).toBe('job-1');
+    const sent = JSON.parse(String(fetching.mock.calls[0][1]!.body));
+    expect(sent).toMatchObject({ action: 'hardcover', works: [{ id: '1' }], hardcover: { refreshToken: 'refresh-1', clientId: 'c' } });
+    await expect(start([])).rejects.toThrow('busy');
+  });
+
+  it('collects the sign-in back once the sync has ended, and tells going and gone apart', async () => {
+    const answers: Record<string, Response> = {
+      done: new Response(JSON.stringify({ refreshToken: 'refresh-9' })),
+      going: new Response('{}', { status: 409 }),
+      gone: new Response('{}', { status: 404 }),
+      ended: new Response(JSON.stringify({ ended: true })),
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => answers[String(url).split('/').at(-2)!]));
+    const jobs = new Jobs();
+    expect(await jobs.collectHardcoverSignIn('done')).toEqual({ state: 'back', refreshToken: 'refresh-9' });
+    expect(await jobs.collectHardcoverSignIn('going')).toEqual({ state: 'going' });
+    expect(await jobs.collectHardcoverSignIn('gone')).toEqual({ state: 'gone' });
+    expect(await jobs.collectHardcoverSignIn('ended')).toEqual({ state: 'ended' });
+  });
+});

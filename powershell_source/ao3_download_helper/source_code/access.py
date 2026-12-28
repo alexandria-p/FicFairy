@@ -243,6 +243,36 @@ def credentials_from(body: dict) -> tuple[str, str, dict | None]:
     return login['username'].strip(), login['password'], dropbox_from(login.get('dropbox'))
 
 
+def sign_ins_from(body: dict) -> tuple[dict | None, dict | None]:
+    """The Dropbox sign-in and the Hardcover sign-in a Sync with Hardcover start request
+    carries (`{refreshToken, appKey}` / `{refreshToken, clientId}`, or None for either).
+
+    It has no ao3 login, but the Hardcover sign-in is worth as much as one - whoever holds it
+    can write to the account's Hardcover library - so it travels the same way: inside the
+    sealed blob when there is a key, and only so.
+    """
+
+    key = private_key()
+    if key is None:
+        return dropbox_from(body.get('dropbox')), hardcover_from(body.get('hardcover'))
+    sealed = body.get('credentials')
+    if not isinstance(sealed, str) or not sealed:
+        raise AccessError('this helper only accepts an encrypted sign-in, and the page sent '
+                          'a plain one - the page was built without the public key')
+    login = open_login(sealed, key, whole=True)
+    return dropbox_from(login.get('dropbox')), hardcover_from(login.get('hardcover'))
+
+
+def hardcover_from(value) -> dict | None:
+    """A Hardcover sign-in as the page lends it, or None when there is none or it is not one."""
+
+    if not isinstance(value, dict): return None
+    token, client = value.get('refreshToken'), value.get('clientId')
+    if not isinstance(token, str) or not token or not isinstance(client, str) or not client:
+        return None
+    return {'refreshToken': token, 'clientId': client}
+
+
 def dropbox_from(value) -> dict | None:
     """A Dropbox sign-in as handed over, or None when there is none or it is not one."""
 
