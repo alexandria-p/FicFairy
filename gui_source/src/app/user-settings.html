@@ -706,6 +706,35 @@
         </div>
       }
 
+      @if (runLogsOffered()) {
+        <div class="advanced-part ao3-failures">
+          <div class="group-head">
+            <h4>Giving up on AO3</h4>
+            @if (local) {
+              <span class="saved-to" title="Written to the settings.ini this helper reads">Saved to <code>settings.ini</code></span>
+            } @else {
+              <span class="saved-to" title="Kept in this browser's own storage, and sent with every run you start from it">Saved to this browser</span>
+            }
+          </div>
+          <ul class="rows no-dividers">
+            <li class="row ao3-failures-row">
+              <label class="about" for="ao3-failures">
+                <span class="name">Failed requests to AO3 in a row before going to FicHub</span>
+                <span class="description">Once this many requests to AO3 in a row have each failed (after all their own
+                  retries), a run stops asking AO3 and offers what is left to FicHub at the end. An answer from AO3 starts
+                  the count again. 0, the default, never gives up early. Applies from the next run.</span>
+                @if (ao3FailuresWarning(); as warning) {
+                  <span class="limit-warning ao3-failures-warning">{{ warning }}</span>
+                }
+              </label>
+              <input id="ao3-failures" type="number" name="ao3FailuresBeforeFicHub" min="0" [max]="ao3FailuresMax" step="1"
+                     [value]="ao3FailuresNow()" (input)="checkAo3Failures($any($event.target))"
+                     (change)="setAo3Failures($any($event.target))" />
+            </li>
+          </ul>
+        </div>
+      }
+
       @if (local && ini()?.editable) {
         <div class="advanced-part log-files">
           <div class="group-head">

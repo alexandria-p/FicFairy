@@ -656,7 +656,9 @@ def a_job() -> server.Job:
 
 def test_a_question_gets_the_answer_that_comes_back():
     job = a_job()
-    threading.Timer(
+    # answered once the question is out, as the page would - a fixed delay raced `ask`
+    # clearing the last answer, and a slow settings read left the test waiting half an hour
+    job.emit = lambda event: threading.Timer(
         0.05, lambda: job.reply({'choice': server.QUICK_SINCE_INDEX, 'date': ''})).start()
 
     answer = job.ask(QUESTION, DEFAULT)
@@ -716,7 +718,8 @@ def test_once_a_per_work_question_goes_unanswered_the_rest_are_not_waited_on(mon
 
 def test_ticking_always_means_nothing_to_a_question_asked_once():
     job = a_job()
-    threading.Timer(0.05, lambda: job.reply({'choice': 'newest', 'always': True})).start()
+    job.emit = lambda event: threading.Timer(
+        0.05, lambda: job.reply({'choice': 'newest', 'always': True})).start()
     job.ask(QUESTION, DEFAULT)
 
     assert job.always_answers == {}

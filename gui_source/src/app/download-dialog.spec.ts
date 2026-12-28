@@ -6,6 +6,7 @@ import { Chime, ChimePlayer } from './chime';
 import { DownloadDialog, GUEST_WORK, GUEST_WORKS, parseWorkList, startProgramFor } from './download-dialog';
 import { DEFAULT_PAGE_CONFIG, HelperConnection } from './helper-connection';
 import { RUN_LOG_LINES_KEY, TRIM_OLD_RUN_LOGS_KEY } from './run-logs';
+import { AO3_FAILURES_KEY } from './ao3-failures';
 import { VisitLog } from './visit-log';
 import { Library } from './library';
 import { LibraryStore, StorageRequest } from './library-store';
@@ -653,6 +654,28 @@ describe('DownloadDialog', () => {
     await advanceTo('running');
     expect(jobs.started[0].runLogMaxLines).toBe(20000);
     expect(jobs.started[0].trimOldRunLogs).toBe(false);
+  });
+
+  it("tells the helper a hosted copy's own count of AO3 failures before FicHub, and nothing when left off", async () => {
+    TestBed.inject(HelperConnection).settings.set({ ...DEFAULT_PAGE_CONFIG, helperUrl: 'https://ao3-helper.example.com' });
+    await open('bookmarks');
+    await advanceTo('running');
+    expect('ao3FailuresBeforeFicHub' in jobs.started[0]).toBe(false);
+  });
+
+  it("tells the helper a hosted copy's own count of AO3 failures before FicHub once it is set", async () => {
+    TestBed.inject(HelperConnection).settings.set({ ...DEFAULT_PAGE_CONFIG, helperUrl: 'https://ao3-helper.example.com' });
+    localStorage.setItem(AO3_FAILURES_KEY, '3');
+    await open('bookmarks');
+    await advanceTo('running');
+    expect(jobs.started[0].ao3FailuresBeforeFicHub).toBe(3);
+  });
+
+  it('never sends its own count of AO3 failures from a copy on this computer', async () => {
+    localStorage.setItem(AO3_FAILURES_KEY, '3');
+    await open('bookmarks');
+    await advanceTo('running');
+    expect('ao3FailuresBeforeFicHub' in jobs.started[0]).toBe(false);
   });
 
   it('tells the helper the AO3 time zone chosen in User settings', async () => {

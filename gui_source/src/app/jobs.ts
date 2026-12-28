@@ -684,6 +684,8 @@ export interface StartRequest {
   /** a hosted copy's own run-log length, and whether old runs' logs are taken out (`run-logs.ts`) */
   runLogMaxLines?: number;
   trimOldRunLogs?: boolean;
+  /** a hosted copy's own count of AO3 failures in a row before giving up on it (`ao3-failures.ts`) */
+  ao3FailuresBeforeFicHub?: number;
   /** answers you chose to always use, by case - taken without asking (User settings) */
   alwaysAnswers?: Partial<Record<Scenario, 'yes' | 'no' | 'both'>>;
   /** the zone AO3 shows this person's dates in (User settings; the browser's own by default) */

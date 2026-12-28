@@ -320,6 +320,21 @@ def run_log_settings(lines, trim) -> tuple[int | None, bool | None]:
     return lines, trim
 
 
+# the most a page may ask for: past this it is never reached in practice, and is a typo
+AO3_FAILURES_MOST = 1000
+
+
+def ao3_failures_setting(value) -> int | None:
+    """A hosted page's own `Ao3FailuresInARowBeforeFicHub`, checked before the run starts:
+    a whole number, 0 (never give up early) to `AO3_FAILURES_MOST`. None leaves settings.ini's."""
+
+    if value is None: return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= AO3_FAILURES_MOST:
+        raise ValueError(f'giving up on AO3 after failures in a row is a whole number, '
+                         f'0 (never) to {AO3_FAILURES_MOST}')
+    return value
+
+
 def configured_answer(name: str, builtin: dict, chosen: str | None = None) -> dict:
     """The default a question takes when nobody answers it, as settings.ini says.
 
@@ -819,6 +834,9 @@ class Job:
         # a hosted page's own run-log choices (`run_log_settings`); None leaves settings.ini's
         self.run_log_max_lines: int | None = None
         self.trim_old_run_logs: bool | None = None
+        # a hosted page's own Ao3FailuresInARowBeforeFicHub (`ao3_failures_setting`); None
+        # leaves settings.ini's
+        self.ao3_failures_before_fichub: int | None = None
         # the page's own for a file without the app's own date (a hosted copy's User settings)
         self.unsure_timeout_minutes: int | None = None
         # the zone AO3 shows this person's dates in, from the page (`ao3_zone`); None is UTC.
@@ -1468,6 +1486,9 @@ def run_job(job: Job, password: str) -> None:
                 repo.zone = job.ao3_zone
                 # the debug panel's Make AO3 fail for this step reaches every request through this
                 repo.fail_check = job.ao3_made_to_fail
+                # a hosted page's own count of AO3 failures in a row before giving up on it
+                if job.ao3_failures_before_fichub is not None:
+                    repo.failures_before_fichub = job.ao3_failures_before_fichub
                 job.emit({'type': progress.STARTED, 'action': job.action,
                           'filetypes': job.filetypes, 'options': job.options})
                 # which zone the floors and ceilings are turned into dates in, said up front -
@@ -6960,6 +6981,7 @@ class Handler(BaseHTTPRequestHandler):
             _, unsure_timeout = run_question_settings(None, body.get('guessedDateTimeoutMinutes'))
             timeouts = question_timeouts(body.get('questionTimeouts'))
             log_lines, trim_logs = run_log_settings(body.get('runLogMaxLines'), body.get('trimOldRunLogs'))
+            ao3_failures = ao3_failures_setting(body.get('ao3FailuresBeforeFicHub'))
             nobody_here = body.get('nobodyHere')
             if nobody_here is not None and not isinstance(nobody_here, bool):
                 raise ValueError("'nobody's here' is true or false")
@@ -6979,6 +7001,7 @@ class Handler(BaseHTTPRequestHandler):
         job.nobody_here = nobody_here
         job.run_log_max_lines = log_lines
         job.trim_old_run_logs = trim_logs
+        job.ao3_failures_before_fichub = ao3_failures
         job.ao3_zone = zone
         job.ao3_zone_name = zone_name if zone is not None else ''
         # a name this computer could not look up is said in the run's log once it starts

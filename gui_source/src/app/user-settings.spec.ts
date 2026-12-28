@@ -24,6 +24,7 @@ import { CHIME_KEY, CHIME_SOUND_KEY, Chime, ChimePlayer } from './chime';
 import { IniSetting, TOAST_MS, UserSettings } from './user-settings';
 import { GuestMode } from './guest';
 import { RUN_LOG_LINES_KEY, RUN_LOG_LINES_MIN, TRIM_OLD_RUN_LOGS_KEY } from './run-logs';
+import { AO3_FAILURES_KEY } from './ao3-failures';
 import { VISIT_LOG_LIMIT, VISIT_LOG_LIMIT_KEY, VISIT_LOG_MAX, VISIT_LOG_MIN, VisitLog } from './visit-log';
 
 const CONFIG: ServerConfig = {
@@ -293,6 +294,34 @@ describe('UserSettings', () => {
     await settle();
     expect(localStorage.getItem(TRIM_OLD_RUN_LOGS_KEY)).toBe('false');
     expect(toast()).toContain('every run keeps its log');
+    expect(posted).toEqual([]);
+  });
+
+  it('keeps the count of AO3 failures before FicHub in settings.ini on this computer, under Advanced', async () => {
+    iniAnswer = { ...iniAnswer, settings: [...INI,
+      { key: 'Ao3FailuresInARowBeforeFicHub', value: '0', default: '0', kind: 'integer', about: 'give up' }] };
+    await open();
+    const part = element.querySelector('details.advanced .advanced-part.ao3-failures')!;
+    expect(part.querySelector('.saved-to')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Saved to settings.ini');
+    expect(element.querySelector('[data-setting="Ao3FailuresInARowBeforeFicHub"]')).toBeNull();
+    await leave('input[name="ao3FailuresBeforeFicHub"]', '3');
+    expect(posted).toEqual([{ Ao3FailuresInARowBeforeFicHub: '3' }]);
+  });
+
+  it("keeps a hosted copy's count of AO3 failures before FicHub in this browser, off to begin with", async () => {
+    TestBed.inject(HelperConnection).settings.set({ ...DEFAULT_PAGE_CONFIG, helperUrl: 'https://helper.example.com' });
+    await open();
+    const part = element.querySelector('.advanced-part.ao3-failures')!;
+    expect(part.querySelector('.saved-to')?.textContent?.trim()).toBe('Saved to this browser');
+    const box = element.querySelector<HTMLInputElement>('input[name="ao3FailuresBeforeFicHub"]')!;
+    expect(box.value).toBe('0');
+
+    await leave('input[name="ao3FailuresBeforeFicHub"]', '4');
+    expect(localStorage.getItem(AO3_FAILURES_KEY)).toBe('4');
+    expect(toast()).toContain('after 4 failed requests');
+    await leave('input[name="ao3FailuresBeforeFicHub"]', '0');
+    expect(localStorage.getItem(AO3_FAILURES_KEY)).toBeNull();
+    expect(toast()).toContain('never gives up on AO3 early');
     expect(posted).toEqual([]);
   });
 

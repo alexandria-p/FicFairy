@@ -66,8 +66,9 @@ class Repository:
     zone = None
     maintenance_delay = 30
     # how many requests to ao3 in a row may give up (each after its own retries) before the
-    # run stops asking it and leaves the rest to FicHub - 0 never stops early
-    failures_before_fichub = 3
+    # run stops asking it and leaves the rest to FicHub - 0 (the default, at the owner's request)
+    # never stops early
+    failures_before_fichub = 0
     failures_in_a_row = 0
     ao3_down_error = strings.ERROR_AO3_DOWN
     # how long to wait before asking again after a request timed out - longer than the

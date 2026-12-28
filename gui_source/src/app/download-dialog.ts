@@ -1,4 +1,5 @@
 import { savedRunLogLines, savedTrimOldRunLogs } from './run-logs';
+import { savedAo3Failures } from './ao3-failures';
 import { Component, DestroyRef, ElementRef, OnDestroy, computed, effect, inject, input, linkedSignal, output, signal, untracked } from '@angular/core';
 import { WorkLink } from './work-link';
 import { Chime } from './chime';
@@ -1613,7 +1614,7 @@ export class DownloadDialog implements OnDestroy {
   /** what a hosted copy's User settings say about questions, sent with every run */
   private questionSettings(): Pick<StartRequest,
       'answerDefaults' | 'questionTimeoutMinutes' | 'ao3TimeZone' | 'alwaysAnswers' | 'guessedDateTimeoutMinutes'
-      | 'questionTimeouts' | 'nobodyHere' | 'runLogMaxLines' | 'trimOldRunLogs'> {
+      | 'questionTimeouts' | 'nobodyHere' | 'runLogMaxLines' | 'trimOldRunLogs' | 'ao3FailuresBeforeFicHub'> {
     // every page sends the AO3 zone and the answers to always use: they are this browser's
     // settings wherever the helper is
     const always = savedAlwaysAnswers();
@@ -1629,6 +1630,7 @@ export class DownloadDialog implements OnDestroy {
     const nobodyHere = savedNobodyHere();
     const logLines = savedRunLogLines();
     const trimLogs = savedTrimOldRunLogs();
+    const ao3Failures = savedAo3Failures();
     return {
       ...everyPage,
       ...(Object.keys(answers).length ? { answerDefaults: answers } : {}),
@@ -1638,6 +1640,7 @@ export class DownloadDialog implements OnDestroy {
       ...(nobodyHere === null ? {} : { nobodyHere }),
       ...(logLines === null ? {} : { runLogMaxLines: logLines }),
       ...(trimLogs === null ? {} : { trimOldRunLogs: trimLogs }),
+      ...(ao3Failures === null ? {} : { ao3FailuresBeforeFicHub: ao3Failures }),
     };
   }
 

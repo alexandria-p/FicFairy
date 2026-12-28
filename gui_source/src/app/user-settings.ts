@@ -57,6 +57,9 @@ import {
   TRIM_OLD_RUN_LOGS_SETTING, runLogLines, saveRunLogLines, saveTrimOldRunLogs, savedRunLogLines,
   savedTrimOldRunLogs,
 } from './run-logs';
+import {
+  AO3_FAILURES_DEFAULT, AO3_FAILURES_MAX, AO3_FAILURES_SETTING, ao3Failures, saveAo3Failures, savedAo3Failures,
+} from './ao3-failures';
 import { VISIT_LOG_LIMIT, VISIT_LOG_MAX, VISIT_LOG_MIN, VisitLog } from './visit-log';
 import { CHIME_SOUNDS, Chime, DEFAULT_SOUND, soundById } from './chime';
 import { Appearance, CUSTOM_FONT, DEFAULT_FONT, DEFAULT_PALETTE, FONTS, FONT_GROUPS, PALETTES, fontById, fontStack, paletteById } from './appearance';
@@ -84,7 +87,7 @@ interface IniFile {
 
 /** one value Reset to defaults would change, as its window lists it */
 export interface ResetChange {
-  group: 'Appearance' | 'Prompts' | 'Deciding whether to replace or keep a file during a run' | 'Download formats' | 'AO3 time zone' | 'Questions' | 'How long a question waits' | 'Visit log' | 'Run logs' | 'settings.ini';
+  group: 'Appearance' | 'Prompts' | 'Deciding whether to replace or keep a file during a run' | 'Download formats' | 'AO3 time zone' | 'Questions' | 'How long a question waits' | 'Visit log' | 'Run logs' | 'Giving up on AO3' | 'settings.ini';
   name: string;
   current: string;
   default: string;
@@ -283,7 +286,8 @@ export class UserSettings implements OnDestroy {
   // run logs: settings.ini's two keys on a helper on this computer, this browser's own on a
   // hosted copy (sent with every run). shown in Advanced, so left out of the settings.ini list
   /** settings.ini keys shown in Advanced rather than in the settings.ini list */
-  protected readonly ADVANCED_KEYS = [RUN_LOG_LINES_SETTING, TRIM_OLD_RUN_LOGS_SETTING, ...LOG_FILE_SETTINGS, RETRY_REREAD_SETTING];
+  protected readonly ADVANCED_KEYS = [RUN_LOG_LINES_SETTING, TRIM_OLD_RUN_LOGS_SETTING, ...LOG_FILE_SETTINGS, RETRY_REREAD_SETTING,
+                                       AO3_FAILURES_SETTING];
   /** settings.ini keys shown beside what they belong to, so left out of the settings.ini list */
   protected readonly SHOWN_ELSEWHERE = [...this.ADVANCED_KEYS, ...KEEP_OR_REPLACE_SETTINGS];
   // the helper's log file and the update logs: on this computer only, where the files are
@@ -359,6 +363,33 @@ export class UserSettings implements OnDestroy {
     saveTrimOldRunLogs(on);
     this.savedTrimLogs.set(on ? null : false);
     this.say(on ? `Saved: only the last ${RECENT_RUN_LOGS} runs keep their logs` : 'Saved: every run keeps its log');
+  }
+
+  protected readonly ao3FailuresMax = AO3_FAILURES_MAX;
+  private readonly savedFailures = signal(savedAo3Failures());
+  /** how many requests to AO3 in a row may give up before a run leaves the rest to FicHub -
+   *  settings.ini's on a copy on this computer, this browser's own on a hosted one */
+  protected readonly ao3FailuresNow = computed(() => {
+    if (this.local) return ao3Failures(this.iniSetting(AO3_FAILURES_SETTING)?.value);
+    return this.savedFailures() ?? AO3_FAILURES_DEFAULT;
+  });
+  protected readonly ao3FailuresWarning = signal('');
+  protected checkAo3Failures(box: HTMLInputElement): void {
+    this.ao3FailuresWarning.set(outOfRange(box.value, 0, AO3_FAILURES_MAX));
+  }
+  protected async setAo3Failures(box: HTMLInputElement): Promise<void> {
+    if (this.guestRefused()) return;
+    this.ao3FailuresWarning.set(outOfRange(box.value, 0, AO3_FAILURES_MAX));
+    const n = ao3Failures(box.value);
+    box.value = String(n);
+    if (this.local) {
+      const setting = this.iniSetting(AO3_FAILURES_SETTING);
+      if (setting) await this.editIni(setting, String(n), box);
+      return;
+    }
+    this.savedFailures.set(saveAo3Failures(n) === AO3_FAILURES_DEFAULT ? null : n);
+    this.say(n ? `Saved: after ${n} failed requests to AO3 in a row, a run leaves the rest to FicHub - from the next run`
+               : 'Saved: a run never gives up on AO3 early - from the next run');
   }
 
   protected setDebugMode(on: boolean): void {
@@ -735,6 +766,11 @@ export class UserSettings implements OnDestroy {
     if (!this.local && this.savedTrimLogs() === false) {
       changes.push({ group: 'Run logs', name: `Only keep logs of the last ${RECENT_RUN_LOGS} runs`, current: 'Off', default: 'On',
                      reset: () => { saveTrimOldRunLogs(null); this.savedTrimLogs.set(null); } });
+    }
+    if (!this.local && this.savedFailures() !== null) {
+      changes.push({ group: 'Giving up on AO3', name: 'Failed requests to AO3 in a row before going to FicHub',
+                     current: String(this.ao3FailuresNow()), default: 'Off',
+                     reset: () => { saveAo3Failures(null); this.savedFailures.set(null); } });
     }
     if (this.visitLimit() !== VISIT_LOG_LIMIT) {
       changes.push({ group: 'Visit log', name: 'Maximum length of the visit log (in lines)', current: this.visitLimit().toLocaleString(),
