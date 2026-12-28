@@ -657,8 +657,11 @@ export class WorkList {
   }
 
   protected syncedTitle(work: Bookmark): string {
-    const at = lastSynced(this.syncedOf(work));
-    return at ? `Synced with Hardcover on ${shownTime(at)}` : 'Synced with Hardcover';
+    const synced = this.syncedOf(work);
+    const at = lastSynced(synced);
+    const said = at ? `Synced with Hardcover on ${shownTime(at)}` : 'Synced with Hardcover';
+    // a brand-new book's page address may not be known yet: the next sync fetches it
+    return synced?.slug ? `${said} - open its book page` : `${said} - its book page is not known yet, so this opens Hardcover (syncing again finds it)`;
   }
 
   protected hardcoverLink(work: Bookmark): string {

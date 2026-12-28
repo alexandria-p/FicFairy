@@ -551,6 +551,7 @@ export class HardcoverSync {
       this.result.considered = works.length;
       say(`${works.length} fics to sync with Hardcover as ${this.account.username}.`);
 
+      await this.fillSlugs();
       const payloads = new Map(works.map((w) => [w.id!, payloadFor(w, this.options)]));
       for (const work of works) {
         if (payloads.get(work.id!)!.ratingConflict) {
@@ -593,6 +594,25 @@ export class HardcoverSync {
   // region finding and making fic pages
 
   /** the books already known (this file) or found on Hardcover by exact title and author */
+  /**
+   * The book page address of every synced fic saved without one - a brand-new book Hardcover had
+   * not finished setting up - so the Works tab's icon can open its page. One request per
+   * LOOKUP_CHUNK of them, none when every address is known.
+   */
+  private async fillSlugs(): Promise<void> {
+    const missing = Object.values(this.file.works).filter((w) => w.book_id && !w.slug);
+    for (const group of chunks(missing, LOOKUP_CHUNK)) {
+      const data = await this.api.query<{ books: { id: number; slug: string | null }[] }>(
+        'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id slug } }',
+        { ids: [...new Set(group.map((w) => w.book_id))] },
+      );
+      for (const row of data.books ?? []) {
+        if (!row.slug) continue;
+        for (const work of group) if (work.book_id === row.id) work.slug = row.slug;
+      }
+    }
+  }
+
   private async findBooks(works: Bookmark[]): Promise<Map<string, Found>> {
     const books = new Map<string, Found>();
     const unknown: Bookmark[] = [];

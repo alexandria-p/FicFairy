@@ -99,6 +99,10 @@ class FakeHardcover {
           .map((b) => ({ id: b.id, slug: b.slug, title: b.title, contributions: b.authors.map((name) => ({ author: { name } })) })),
       };
     }
+    if (query.includes('books(where: {id')) {
+      const ids = variables['ids'] as number[];
+      return { books: this.books.filter((b) => ids.includes(b.id)).map((b) => ({ id: b.id, slug: b.slug })) };
+    }
     if (query.includes('search(')) return { search: { results: { hits: [] } } };
     if (query.includes('authors(where')) return { authors: [] };
     if (query.includes('lists(where')) return { lists: this.lists };
@@ -399,6 +403,25 @@ describe('Hardcover sync', () => {
     fake.requests = [];
     const result = await sync(fake, store).run([work('1')]);
     expect(result.unchanged).toBe(1);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it("fetches a synced fic's book page address when it was saved without one - and asks nothing once known", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: '', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1')]);
+    const path = [...store.files.keys()].find((key) => key.startsWith('hardcover/'))!;
+    expect(JSON.parse(store.files.get(path)!).works['1'].slug).toBeFalsy();
+
+    fake.books[0].slug = 'fic-1';
+    fake.requests = [];
+    await sync(fake, store).run([work('1')]);
+    expect(JSON.parse(store.files.get(path)!).works['1'].slug).toBe('fic-1');
+    expect(fake.requests).toHaveLength(1);
+
+    fake.requests = [];
+    await sync(fake, store).run([work('1')]);
     expect(fake.requests).toHaveLength(0);
   });
 
