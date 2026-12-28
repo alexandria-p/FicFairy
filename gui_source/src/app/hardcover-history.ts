@@ -32,6 +32,8 @@ export interface HardcoverRunInfo {
   requests: number;
   considered: number;
   unchanged: number;
+  /** fics left out as already on the profile - absent on a record from before */
+  skipped?: string[];
   added: string[];
   updated: string[];
   booksMade: string[];
@@ -93,6 +95,7 @@ export function syncSettings(options: Record<string, unknown>): string[] {
   const ticked = Number(options['workCount'] ?? 0);
   if (ticked) said.push(`${ticked} ticked ${ticked === 1 ? 'fic' : 'fics'}`);
   else said.push(options['scope'] === 'recs' ? 'recs only' : 'all fics');
+  if (options['onlyNew']) said.push('only fics not yet on Hardcover');
   if (options['create'] === false) said.push('no new books made');
   if (options['rate'] !== false) said.push('rated from bookmark tags');
   if (options['notesComment']) said.push('comment in private notes');
@@ -162,6 +165,7 @@ export class SyncRecorder {
       requests,
       considered: result?.considered ?? 0,
       unchanged: result?.unchanged ?? 0,
+      skipped: result?.skippedIds ?? [],
       added: result?.addedIds ?? [],
       updated: result?.updatedIds ?? [],
       booksMade: result?.booksMadeIds ?? [],

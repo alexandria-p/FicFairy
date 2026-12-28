@@ -99,6 +99,9 @@ export class HardcoverDialog {
     const fics = `${n} ${n === 1 ? 'fic' : 'fics'}`;
     const lines = [
       this.workIds() ? `Sync the selected fics: ${fics}.` : o.scope === 'recs' ? `Sync only your recs: ${fics}.` : `Sync all: ${fics}.`,
+      o.onlyNew
+        ? 'Fics already on your Hardcover profile are skipped and left as they are.'
+        : 'Fics already on your Hardcover profile are updated.',
       o.create
         ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`
         : "Fics not on Hardcover are left out - none are added to Hardcover's database.",

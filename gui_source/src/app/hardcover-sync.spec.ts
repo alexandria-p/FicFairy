@@ -75,6 +75,8 @@ class FakeHardcover {
   listBooks: { id: number; list_id: number; book_id: number }[] = [];
   categoryAfterUpdate = FAN_FICTION;
   /** tags this account already gave books */
+  /** books this account has any reading journal entry for */
+  journaled: number[] = [];
   taggings: { taggable_id: number; spoiler: boolean; tag: { tag: string; tag_category: { category: string } } }[] = [];
   private next = 1000;
 
@@ -114,6 +116,10 @@ class FakeHardcover {
     if (query.includes('user_books(where')) {
       const ids = variables['ids'] as number[];
       return { user_books: this.userBooks.filter((u) => ids.includes(u.book_id)) };
+    }
+    if (query.includes('distinct_on: book_id')) {
+      const ids = variables['ids'] as number[];
+      return { reading_journals: this.journaled.filter((id) => ids.includes(id)).map((book_id) => ({ book_id })) };
     }
     if (query.includes('reading_journals(where')) return { reading_journals: [] };
     if (query.includes('list_books(where')) return { list_books: this.listBooks };
@@ -517,6 +523,37 @@ describe('Hardcover sync', () => {
     fake.requests = [];
     await sync(fake, store).run([work('1')]);
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it('only adds fics not yet on the profile when asked, skipping any with a status or a journal entry', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [1, 2, 3, 4].map((n) => ({ id: n, slug: `fic-${n}`, title: `Fic ${n}`, authors: [`author${n}`] }));
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 1, rating: null, privacy_setting_id: 3 }];
+    fake.journaled = [2];
+    const store = new MemoryStore();
+    const lines: string[] = [];
+    const result = await sync(fake, store, { onlyNew: true }, lines).run([work('1'), work('2'), work('3'), work('4')]);
+    expect(result.skipped).toBe(2);
+    expect(result.skippedIds).toEqual(['1', '2']);
+    expect(result.made).toBe(2);
+    expect(lines).toContain('2 skipped (already in your Hardcover).');
+    const all = fake.mutations.join('\n');
+    expect(all).not.toContain('book_id: 1,');
+    expect(all).not.toContain('book_id: 2,');
+    expect(fake.inserted('insert_user_book')).toBe(2);
+    // and the books were looked for once, not again for the fics left
+    expect(fake.requests.filter((r) => r.query.includes('books(where: {title')).length).toBe(1);
+  });
+
+  it('updates fics already on the profile by default', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 1, rating: null, privacy_setting_id: 3 }];
+    fake.journaled = [1];
+    const result = await sync(fake, new MemoryStore()).run([work('1')]);
+    expect(result.skipped).toBe(0);
+    expect(result.updated).toBe(1);
+    expect(fake.requests.some((r) => r.query.includes('distinct_on'))).toBe(false);
   });
 
   it('updates only what changed, and never sets Read again on an entry already read', async () => {

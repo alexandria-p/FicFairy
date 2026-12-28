@@ -104,7 +104,15 @@ describe('the Sync with Hardcover window', () => {
       w.fixture.detectChanges();
     };
     expect(step()).toContain('Step 1 of 5');
-    expect(legends()).toEqual(['Which fics', 'Fics not on Hardcover', 'Which to create first']);
+    expect(legends()).toEqual(['Which fics', 'Fics already on your Hardcover', 'Fics not on Hardcover', 'Which to create first']);
+    const onlyNew = () => w.el.querySelector<HTMLInputElement>('input[name=onlyNew][value=new]')!;
+    expect(w.el.querySelector<HTMLInputElement>('input[name=onlyNew][value=all]')!.checked).toBe(true);
+    expect(onlyNew().checked).toBe(false);
+    onlyNew().click();
+    w.fixture.detectChanges();
+    expect(w.el.textContent).toContain('Those fics are skipped and left exactly as they are.');
+    w.el.querySelector<HTMLInputElement>('input[name=onlyNew][value=all]')!.click();
+    w.fixture.detectChanges();
     await w.goTo(2);
     expect(legends()).toEqual(['Library entries']);
     expect(w.el.textContent).toContain('Each fic goes into your Hardcover library as Read.');
@@ -147,6 +155,7 @@ describe('the Sync with Hardcover window', () => {
     expect(step()).toContain('Step 5 of 5');
     const review = w.el.querySelector('.review')!.textContent!;
     expect(review).toContain('Sync all');
+    expect(review).toContain('Fics already on your Hardcover profile are updated.');
     expect(review).toContain('Each is marked Read in your library');
     expect(review).toContain('A journal entry for each fic with your bookmark comment to add, tagged with its fandoms and rec, visible to your followers.');
     expect(review).not.toContain('rivate notes');

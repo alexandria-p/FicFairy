@@ -67,6 +67,23 @@
               }
             </fieldset>
             <fieldset>
+              <legend>Fics already on your Hardcover</legend>
+              <label>
+                <input type="radio" name="onlyNew" value="all" [checked]="!options().onlyNew" (change)="set('onlyNew', false)" />
+                Add or update every fic in this sync on your Hardcover profile
+              </label>
+              <label>
+                <input type="radio" name="onlyNew" value="new" [checked]="options().onlyNew" (change)="set('onlyNew', true)" />
+                Only add the fics in this sync that aren't on your Hardcover profile yet
+              </label>
+              @if (options().onlyNew) {
+                <p class="hint nested">
+                  A fic counts as already there when it has a status in your Hardcover library or any reading journal
+                  entry. Those fics are skipped and left exactly as they are.
+                </p>
+              }
+            </fieldset>
+            <fieldset>
               <legend>Fics not on Hardcover</legend>
               <label class="with-box">
                 <input type="checkbox" name="create" [checked]="options().create" (change)="set('create', $any($event.target).checked)" />
@@ -339,6 +356,7 @@
             <ul class="summary">
               <li>
                 {{ r.made }} {{ r.made === 1 ? 'fic' : 'fics' }} added to your Hardcover library as read. {{ r.updated }} updated, {{ r.unchanged }} unchanged.
+                @if (r.skipped) { {{ r.skipped }} skipped (already in your Hardcover). }
               </li>
               @if (r.booksMade) {
                 <li>

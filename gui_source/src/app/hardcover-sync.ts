@@ -64,6 +64,11 @@ export type CreateOrder = 'recs-rated-newest' | 'newest' | 'oldest';
 export interface SyncOptions {
   /** recs only, or every fic - not asked when syncing ticked works */
   scope: 'recs' | 'all';
+  /**
+   * leave out every fic already on the reader's Hardcover profile - a status in their library or any
+   * reading journal entry for its book - rather than updating it; off to begin with
+   */
+  onlyNew: boolean;
   /** the works ticked on the Works tab, by work number; null for the whole index */
   workIds: string[] | null;
   /** whether every synced fic goes on a list, and its name - kept when unticked, so ticking again brings it back */
@@ -112,6 +117,7 @@ export interface SyncOptions {
 
 export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   scope: 'all',
+  onlyNew: false,
   workIds: null,
   useMainList: true,
   mainList: 'Fanfiction',
@@ -156,6 +162,9 @@ export interface SyncResult {
   finished: boolean;
   considered: number;
   unchanged: number;
+  /** fics left out because they were already on the reader's Hardcover profile (onlyNew) - absent on a file from before */
+  skipped?: number;
+  skippedIds?: string[];
   made: number;
   updated: number;
   booksMade: number;
@@ -610,6 +619,8 @@ export class HardcoverSync {
       finished: false,
       considered: 0,
       unchanged: 0,
+      skipped: 0,
+      skippedIds: [],
       made: 0,
       updated: 0,
       booksMade: 0,
@@ -651,19 +662,31 @@ export class HardcoverSync {
         }
       }
 
+      // asked to add only what is new: a fic already on the profile is left exactly as it is
+      let found: Map<string, Found> | null = null;
+      let candidates = works;
+      if (this.options.onlyNew && works.length) {
+        found = await this.findBooks(works);
+        const there = await this.onProfile([...new Set([...found.values()].map((b) => b.id))]);
+        candidates = works.filter((w) => !(found!.has(w.id!) && there.has(found!.get(w.id!)!.id)));
+        this.result.skippedIds = works.filter((w) => !candidates.includes(w)).map((w) => w.id!);
+        this.result.skipped = this.result.skippedIds.length;
+        if (this.result.skipped) say(`${this.result.skipped} skipped (already in your Hardcover).`);
+      }
+
       // a fic whose book is known and whose data has not changed costs nothing
-      const todo = works.filter((w) => {
+      const todo = candidates.filter((w) => {
         const known = this.file.works[w.id!];
         return !known || known.sent !== fingerprint(fieldPrints(payloads.get(w.id!)!, this.options));
       });
-      this.result.unchanged = works.length - todo.length;
+      this.result.unchanged = candidates.length - todo.length;
       if (this.result.unchanged) say(`${this.result.unchanged} fics unchanged since they were last synced - passed over.`);
       if (!todo.length) {
         this.result.finished = true;
         return this.result;
       }
 
-      const books = await this.findBooks(todo);
+      const books = found ?? (await this.findBooks(todo));
       const missing = todo.filter((w) => !books.has(w.id!));
       if (missing.length) await this.makeBooks(missing, books);
 
@@ -983,6 +1006,23 @@ export class HardcoverSync {
     }
     for (const [name, id] of lists) this.file.lists[name] = id;
     return lists;
+  }
+
+  /**
+   * The books, of those given, already on the reader's Hardcover profile: a status in their library,
+   * or any reading journal entry - one request each per LOOKUP_CHUNK.
+   */
+  private async onProfile(bookIds: number[]): Promise<Set<number>> {
+    const there = new Set<number>();
+    for (const ids of chunks(bookIds, LOOKUP_CHUNK)) {
+      for (const id of (await this.userBooks(ids)).keys()) there.add(id);
+      const data = await this.api.query<{ reading_journals: { book_id: number }[] }>(
+        'query ($me: Int!, $ids: [Int!]) { reading_journals(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}, distinct_on: book_id, limit: 100) { book_id } }',
+        { me: this.account.id, ids },
+      );
+      for (const row of data.reading_journals ?? []) there.add(row.book_id);
+    }
+    return there;
   }
 
   private async userBooks(bookIds: number[]): Promise<Map<number, UserBook>> {
