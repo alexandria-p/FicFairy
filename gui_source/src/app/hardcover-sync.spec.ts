@@ -213,6 +213,18 @@ describe('Hardcover sync', () => {
     expect(payload.lists).toEqual(['Fanfiction', 'Fanfiction recs']);
   });
 
+  it('gives each fandom a list of its own when asked, but never a fandom left out, whatever its case', () => {
+    const fic = work('1', { fandoms: ['Heated Rivalry', 'Hockey RPF'] });
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, fandomLists: true }).lists).toEqual(['Fanfiction', 'Heated Rivalry', 'Hockey RPF']);
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, fandomLists: true, skipFandoms: ['hockey  rpf'] }).lists).toEqual([
+      'Fanfiction',
+      'Heated Rivalry',
+    ]);
+    // a fandom left out is still a tag on the journal entry - only its list is left out
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, fandomLists: true, skipFandoms: ['Hockey RPF'] }).tags).toContain('Hockey RPF');
+    expect(payloadFor(fic, DEFAULT_SYNC_OPTIONS).lists).toEqual(['Fanfiction']);
+  });
+
   it('puts the comment in the private notes only when asked, journal entry or not', () => {
     const loved = work('1', { bookmark_notes: 'Loved it' });
     expect(payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, journal: false }).notes).toBeNull();

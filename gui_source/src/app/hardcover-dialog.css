@@ -346,3 +346,44 @@ fieldset label.held-choice {
   cursor: help;
   vertical-align: middle;
 }
+
+.fandom-picker .fandom-actions {
+  display: flex;
+  gap: 12px;
+  margin: 4px 0;
+}
+
+.fandoms,
+.list-plan {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 6px 8px;
+  max-height: 14rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.fandoms .count {
+  color: var(--text-dim);
+}
+
+.list-plan li {
+  padding: 2px 0;
+}
+
+.list-plan .tag {
+  font-size: 0.8em;
+  padding: 0 6px;
+  border-radius: 999px;
+  margin-left: 4px;
+}
+
+.list-plan .tag.new {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+
+.list-plan .tag.updated {
+  background: var(--surface-hover);
+}

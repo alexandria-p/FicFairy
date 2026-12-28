@@ -2,17 +2,25 @@ import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HardcoverAccount, HardcoverSession } from './hardcover';
 import { HardcoverDialog } from './hardcover-dialog';
+import { Library } from './library';
+import { Bookmark } from './bookmarks';
 
 const ACCOUNT: HardcoverAccount = { id: 7, username: 'reader', allowed: true, checkedAt: 0 };
 
 /** signed in already, and the account check answering at once - nothing reaches Hardcover */
-async function open(workIds: string[] | null = null) {
+async function open(workIds: string[] | null = null, listNames: string[] | 'fail' = []) {
   const session = TestBed.inject(HardcoverSession);
   session.status.set('signed-in');
   session.account.set(ACCOUNT);
   session.checkAccount = async () => ACCOUNT;
   const fixture = TestBed.createComponent(HardcoverDialog);
   fixture.componentRef.setInput('workIds', workIds);
+  const asked: number[] = [];
+  fixture.componentInstance.readListNames = async (id) => {
+    asked.push(id);
+    if (listNames === 'fail') throw new Error('no');
+    return listNames;
+  };
   fixture.detectChanges();
   await fixture.whenStable();
   fixture.detectChanges();
@@ -27,7 +35,7 @@ async function open(workIds: string[] | null = null) {
     }
     await fixture.whenStable();
   };
-  return { fixture, el, box, radio, goTo };
+  return { fixture, el, box, radio, goTo, asked };
 }
 
 describe('the Sync with Hardcover window', () => {
@@ -139,6 +147,89 @@ describe('the Sync with Hardcover window', () => {
     w.el.querySelector<HTMLButtonElement>('footer button')!.click();
     w.fixture.detectChanges();
     expect(step()).toContain('Step 4 of 5');
+  });
+
+  describe('the lists a sync would make or add to', () => {
+    const fic = (id: number, fandoms: string[], rec = false) =>
+      ({ id: String(id), title: `Fic ${id}`, link: `https://archiveofourown.org/works/${id}`, fandoms, bookmark_rec: rec }) as Bookmark;
+    beforeEach(() =>
+      TestBed.inject(Library).worksById.set(
+        new Map(
+          [fic(1, ['Good Omens', 'Discworld']), fic(2, ['Good Omens'], true), fic(3, ['Discworld']), fic(4, ['Hamlet'])].map((w) => [
+            w.id!,
+            w,
+          ]),
+        ),
+      ),
+    );
+    const fandomBoxes = (el: HTMLElement) =>
+      [...el.querySelectorAll<HTMLInputElement>('input[name=fandom]')].map((b) => [b.value, b.checked] as const);
+
+    it('lists every fandom of the fics in the sync, most fics first, all ticked to begin with', async () => {
+      localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ fandomLists: true }));
+      const w = await open();
+      await w.goTo(4);
+      w.fixture.detectChanges();
+      expect(fandomBoxes(w.el)).toEqual([
+        ['Discworld', true],
+        ['Good Omens', true],
+        ['Hamlet', true],
+      ]);
+      expect(w.el.querySelector('.fandoms')!.textContent).toContain('(2 fics)');
+    });
+
+    it('remembers a fandom unticked, unticks it again next time, and leaves out its list', async () => {
+      localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ fandomLists: true }));
+      let w = await open();
+      await w.goTo(4);
+      w.fixture.detectChanges();
+      w.el.querySelector<HTMLInputElement>('input[name=fandom][value=Hamlet]')!.click();
+      w.fixture.destroy();
+      expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).skipFandoms).toEqual(['Hamlet']);
+
+      w = await open(null, ['fanfiction', 'Discworld']);
+      await w.goTo(4);
+      w.fixture.detectChanges();
+      expect(fandomBoxes(w.el)).toContainEqual(['Hamlet', false]);
+      expect(w.el.textContent).toContain('2 of 3 fandoms in this sync get a list');
+      await w.goTo(2);
+      await w.fixture.whenStable();
+      w.fixture.detectChanges();
+      const plan = [...w.el.querySelectorAll('.list-plan li')].map((li) => [li.querySelector('strong')!.textContent, li.getAttribute('data-state')]);
+      expect(plan).toEqual([
+        ['Good Omens', 'new'],
+        ['Fanfiction recs', 'new'],
+        ['Fanfiction', 'updated'],
+        ['Discworld', 'updated'],
+      ]);
+      expect(w.el.querySelector('.list-totals')!.textContent).toContain('2 new lists to make, 2 already on');
+      expect(w.el.querySelector('.review')!.textContent).toContain('(2 of 3 fandoms)');
+      expect(w.asked).toEqual([7]);
+    });
+
+    it('ticks and unticks every fandom at once', async () => {
+      localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ fandomLists: true, skipFandoms: ['Elsewhere'] }));
+      const w = await open();
+      await w.goTo(4);
+      w.fixture.detectChanges();
+      w.el.querySelector<HTMLButtonElement>('.untick-all-fandoms')!.click();
+      w.fixture.detectChanges();
+      expect(fandomBoxes(w.el).every(([, ticked]) => !ticked)).toBe(true);
+      w.el.querySelector<HTMLButtonElement>('.tick-all-fandoms')!.click();
+      w.fixture.detectChanges();
+      expect(fandomBoxes(w.el).every(([, ticked]) => ticked)).toBe(true);
+      // a fandom not in this sync stays left out
+      expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).skipFandoms).toEqual(['Elsewhere']);
+    });
+
+    it('says so when it could not check which lists are already on Hardcover', async () => {
+      const w = await open(null, 'fail');
+      await w.goTo(5);
+      await w.fixture.whenStable();
+      w.fixture.detectChanges();
+      expect(w.el.textContent).toContain('Could not check which of these lists are already on your Hardcover profile.');
+      expect(w.el.querySelectorAll('.list-plan li')).toHaveLength(2);
+    });
   });
 
   it('offers no Sync selected fics for the whole index', async () => {

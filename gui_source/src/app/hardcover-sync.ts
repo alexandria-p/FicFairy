@@ -65,6 +65,11 @@ export interface SyncOptions {
   recList: string;
   fandomLists: boolean;
   /**
+   * the fandoms unticked under "Make a list for each fandom", by name - kept in this browser, so a
+   * fandom left out once stays out next time, and one not seen before starts ticked
+   */
+  skipFandoms: string[];
+  /**
    * whether each fic gets a reading journal entry - the bookmark comment as its text, tagged with
    * its fandoms and rec - or is only marked Read, the comment then in the entry's private notes
    */
@@ -99,6 +104,7 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   useRecList: true,
   recList: 'Fanfiction recs',
   fandomLists: false,
+  skipFandoms: [],
   journal: true,
   journalComment: true,
   emptyJournal: false,
@@ -342,7 +348,10 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   tags.push(...ownTags);
   const lists: string[] = [];
   if (options.useMainList && options.mainList.trim()) lists.push(options.mainList.trim());
-  if (options.fandomLists) lists.push(...(work.fandoms ?? []));
+  if (options.fandomLists) {
+    const skipped = new Set((options.skipFandoms ?? []).map(norm));
+    lists.push(...(work.fandoms ?? []).filter((fandom) => !skipped.has(norm(fandom))));
+  }
   if (work.bookmark_rec && options.useRecList && options.recList.trim()) lists.push(options.recList.trim());
   // the comment is the journal entry's text - the summary already went up with the fic's book -
   // and/or the library entry's private notes, as asked
@@ -397,6 +406,44 @@ export function worksToSync(works: Iterable<Bookmark>, options: SyncOptions): Bo
       !work.error &&
       (ticked ? ticked.has(work.id) : options.scope === 'all' || work.bookmark_rec),
   );
+}
+
+/** every fandom among the fics a sync covers, with how many of them are in it - the most first */
+export function fandomsAmong(works: Bookmark[]): { name: string; count: number }[] {
+  const counts = new Map<string, { name: string; count: number }>();
+  for (const work of works)
+    for (const name of new Set((work.fandoms ?? []).map((f) => f.trim()).filter(Boolean))) {
+      const entry = counts.get(norm(name)) ?? { name, count: 0 };
+      entry.count += 1;
+      counts.set(norm(name), entry);
+    }
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/** each list a sync would add fics to, with how many - from the very payloads the sync sends */
+export function listsPlanned(works: Bookmark[], options: SyncOptions): { name: string; count: number }[] {
+  const counts = new Map<string, { name: string; count: number }>();
+  for (const work of works)
+    for (const name of payloadFor(work, options).lists) {
+      const entry = counts.get(norm(name)) ?? { name, count: 0 };
+      entry.count += 1;
+      counts.set(norm(name), entry);
+    }
+  return [...counts.values()];
+}
+
+/** the names of the lists on this account's profile, as the sync matches them (`sameListName`) */
+export async function listNamesOn(api: HardcoverApi, accountId: number): Promise<string[]> {
+  const data = await api.query<{ lists: { name: string }[] }>(
+    'query ($me: Int!) { lists(where: {user_id: {_eq: $me}}, limit: 1000) { name } }',
+    { me: accountId },
+  );
+  return (data.lists ?? []).map((l) => l.name);
+}
+
+/** whether two list names are the one list to the sync - case and spacing aside */
+export function sameListName(a: string, b: string): boolean {
+  return norm(a) === norm(b);
 }
 
 /** the order fics are worked through: which get one of the day's new books first, and whose profile entries go in first */

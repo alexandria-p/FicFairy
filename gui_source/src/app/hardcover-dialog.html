@@ -190,6 +190,32 @@
                 <input type="checkbox" name="fandomLists" [checked]="options().fandomLists" (change)="set('fandomLists', $any($event.target).checked)" />
                 Make a list for each fandom
               </label>
+              @if (options().fandomLists) {
+                <div class="nested fandom-picker">
+                  @if (fandoms().length) {
+                    <p class="hint">
+                      {{ fandomsTicked() }} of {{ fandoms().length }} fandoms in this sync get a list. Untick a fandom to leave it
+                      out - this browser remembers it for next time.
+                    </p>
+                    <div class="fandom-actions">
+                      <button type="button" class="linklike tick-all-fandoms" (click)="tickAllFandoms(true)">Tick all</button>
+                      <button type="button" class="linklike untick-all-fandoms" (click)="tickAllFandoms(false)">Untick all</button>
+                    </div>
+                    <ul class="fandoms">
+                      @for (fandom of fandoms(); track fandom.name) {
+                        <li>
+                          <label class="with-box">
+                            <input type="checkbox" name="fandom" [value]="fandom.name" [checked]="fandom.ticked" (change)="tickFandom(fandom.name, $any($event.target).checked)" />
+                            {{ fandom.name }} <span class="count">({{ fandom.count }} {{ fandom.count === 1 ? 'fic' : 'fics' }})</span>
+                          </label>
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p class="hint">None of the fics in this sync has a fandom.</p>
+                  }
+                </div>
+              }
               <label class="row">
                 Who can see new lists
                 <select name="listPrivacy" (change)="setPrivacy('listPrivacy', $any($event.target).value)">
@@ -209,6 +235,34 @@
                   <li>{{ line }}</li>
                 }
               </ul>
+              @if (listPlan().length) {
+                <h3>Lists</h3>
+                @if (existingLists() === 'failed') {
+                  <p class="hint">Could not check which of these lists are already on your Hardcover profile.</p>
+                } @else if (existingLists() === null) {
+                  <p class="hint">Checking which of these lists are already on your Hardcover profile...</p>
+                } @else {
+                  <p class="hint list-totals">
+                    {{ listsNew() }} new {{ listsNew() === 1 ? 'list' : 'lists' }} to make, {{ listPlan().length - listsNew() }} already on
+                    your profile to add to.
+                  </p>
+                }
+                <ul class="list-plan">
+                  @for (list of listPlan(); track list.name) {
+                    <li [attr.data-state]="list.state">
+                      <strong>{{ list.name }}</strong> - {{ list.count }} {{ list.count === 1 ? 'fic' : 'fics' }}
+                      @if (list.state === 'new') {
+                        <span class="tag new">new list</span>
+                      } @else if (list.state === 'updated') {
+                        <span class="tag updated">already on Hardcover</span>
+                      }
+                    </li>
+                  }
+                </ul>
+                @if (options().fandomLists) {
+                  <p class="hint">Want to leave a fandom out? Go back to Lists and untick it.</p>
+                }
+              }
             </section>
               }
             }

@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, output, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { HardcoverApi, HardcoverBrowser, HardcoverSession, HardcoverStopped, MEMBERSHIP_URL } from './hardcover';
 import { HardcoverState } from './hardcover-state';
 import {
@@ -10,6 +10,10 @@ import {
   Privacy,
   SyncOptions,
   SyncResult,
+  fandomsAmong,
+  listNamesOn,
+  listsPlanned,
+  sameListName,
   worksToSync,
 } from './hardcover-sync';
 import { DummyData } from './dummy-data';
@@ -32,7 +36,8 @@ function savedOptions(): SyncOptions {
     // saved before each list had a tick of its own: an empty name was the list unticked
     if (saved.useMainList === undefined && saved.mainList === '') Object.assign(saved, { useMainList: false, mainList: DEFAULT_SYNC_OPTIONS.mainList });
     if (saved.useRecList === undefined && saved.recList === '') Object.assign(saved, { useRecList: false, recList: DEFAULT_SYNC_OPTIONS.recList });
-    return { ...DEFAULT_SYNC_OPTIONS, ...saved, workIds: null };
+    const skipFandoms = Array.isArray(saved.skipFandoms) ? saved.skipFandoms.filter((f) => typeof f === 'string') : [];
+    return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms, workIds: null };
   } catch {
     return { ...DEFAULT_SYNC_OPTIONS };
   }
@@ -118,7 +123,9 @@ export class HardcoverDialog {
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
       o.useRecList && o.recList.trim() ? `any recs added to "${o.recList.trim()}" list on Hardcover` : '',
-      o.fandomLists ? 'each fic added to a list for each of its fandoms' : '',
+      o.fandomLists
+        ? `each fic added to a list for each of its fandoms${this.fandoms().length > this.fandomsTicked() ? ` (${this.fandomsTicked()} of ${this.fandoms().length} fandoms)` : ''}`
+        : '',
     ].filter(Boolean);
     const seenBy = o.listPrivacy === 2 ? 'your followers' : 'you';
     lines.push(
@@ -144,10 +151,34 @@ export class HardcoverDialog {
     if (!this.workIds()) return 'Sync with Hardcover';
     return `Sync ${n} ${n === 1 ? 'work' : 'works'} with Hardcover`;
   });
-  /** how many fics this sync covers, with the options as they stand */
-  protected readonly covered = computed(
-    () => worksToSync(this.library.worksById().values(), { ...this.options(), workIds: this.workIds() }).length,
+  /** the fics this sync covers, with the options as they stand */
+  private readonly coveredWorks = computed(() =>
+    worksToSync(this.library.worksById().values(), { ...this.options(), workIds: this.workIds() }),
   );
+  protected readonly covered = computed(() => this.coveredWorks().length);
+  /** every fandom among those fics, ticked unless left out before - for "Make a list for each fandom" */
+  protected readonly fandoms = computed(() => {
+    const skipped = this.options().skipFandoms;
+    return fandomsAmong(this.coveredWorks()).map((f) => ({ ...f, ticked: !skipped.some((s) => sameListName(s, f.name)) }));
+  });
+  protected readonly fandomsTicked = computed(() => this.fandoms().filter((f) => f.ticked).length);
+  /** the names of the lists already on the Hardcover profile; null until asked, 'failed' when it could not be */
+  protected readonly existingLists = signal<string[] | null | 'failed'>(null);
+  /** each list the sync would add fics to, and whether it is new or already there */
+  protected readonly listPlan = computed(() => {
+    const existing = this.existingLists();
+    return listsPlanned(this.coveredWorks(), this.options())
+      .map((list) => ({
+        ...list,
+        state: Array.isArray(existing)
+          ? existing.some((name) => sameListName(name, list.name))
+            ? ('updated' as const)
+            : ('new' as const)
+          : ('unknown' as const),
+      }))
+      .sort((a, b) => (a.state === b.state ? 0 : a.state === 'new' ? -1 : 1) || b.count - a.count || a.name.localeCompare(b.name));
+  });
+  protected readonly listsNew = computed(() => this.listPlan().filter((l) => l.state === 'new').length);
   /** the creation order matters only when more than a day's worth of fic pages could be wanted */
   protected readonly asksOrder = computed(() => this.options().create && (!this.workIds() || this.ticked() > DAILY_NEW_BOOKS));
   protected readonly runGoing = computed(() => this.jobs.activeRuns().length > 0);
@@ -167,11 +198,44 @@ export class HardcoverDialog {
   constructor() {
     // a membership can end: checked again whenever the window opens signed in
     if (this.session.status() === 'signed-in') void this.check();
+    // the review says which lists are new: Hardcover is asked once, on reaching the lists, and only
+    // when the sync would add fics to any
+    effect(() => {
+      if (this.page() >= 4 && this.listPlan().length && this.existingLists() === null) untracked(() => void this.readLists());
+    });
   }
 
   protected next(): void {
     if (this.page() < this.pages) this.page.update((n) => n + 1);
     else void this.start();
+  }
+
+  /** the profile's list names - a seam the specs replace, so nothing reaches Hardcover */
+  readListNames = (accountId: number): Promise<string[]> => listNamesOn(this.api(), accountId);
+  private readingLists = false;
+  private async readLists(): Promise<void> {
+    const account = this.session.account();
+    if (this.readingLists || this.existingLists() !== null || !account?.allowed) return;
+    this.readingLists = true;
+    try {
+      this.existingLists.set(await this.readListNames(account.id));
+    } catch {
+      this.existingLists.set('failed');
+    } finally {
+      this.readingLists = false;
+    }
+  }
+
+  /** a fandom ticked or unticked for a list of its own - remembered for next time */
+  protected tickFandom(name: string, ticked: boolean): void {
+    const rest = this.options().skipFandoms.filter((s) => !sameListName(s, name));
+    this.set('skipFandoms', ticked ? rest : [...rest, name]);
+  }
+
+  protected tickAllFandoms(ticked: boolean): void {
+    const shown = this.fandoms().map((f) => f.name);
+    const rest = this.options().skipFandoms.filter((s) => !shown.some((name) => sameListName(s, name)));
+    this.set('skipFandoms', ticked ? rest : [...rest, ...shown]);
   }
 
   protected back(): void {
