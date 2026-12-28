@@ -358,3 +358,8 @@ fieldset label.held-choice {
   color: var(--text-dim);
 }
 
+
+/* set apart from the tag boxes above it */
+label.keep-tags {
+  margin-top: 16px;
+}

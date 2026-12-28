@@ -491,6 +491,25 @@ describe('Hardcover sync', () => {
     expect(worksToSync(works, { ...DEFAULT_SYNC_OPTIONS, workIds: ['2', '3'] }).map((w) => w.id)).toEqual(['2']);
   });
 
+  it('never sends a work without an index entry to Hardcover - not in a whole sync, and not when ticked', async () => {
+    const index = [work('1'), work('4', { unindexed: true }), work('5', { placeholder: true })];
+    for (const options of [{}, { workIds: ['1', '4', '5'] }, { workIds: ['4', '5'] }]) {
+      const fake = new FakeHardcover();
+      fake.books = [
+        { id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] },
+        { id: 4, slug: 'fic-4', title: 'Fic 4', authors: ['author4'] },
+        { id: 5, slug: 'fic-5', title: 'Fic 5', authors: ['author5'] },
+      ];
+      const store = new MemoryStore();
+      const result = await sync(fake, store, options).run(index);
+      const asked = fake.requests.map((r) => r.query + JSON.stringify(r.variables)).join('\n');
+      expect(asked).not.toMatch(/Fic 4|Fic 5|author4|author5/);
+      expect(result.considered).toBe('workIds' in options && !(options.workIds as string[]).includes('1') ? 0 : 1);
+      const file = store.files.get(syncFilePath(ACCOUNT.id));
+      if (file) expect(Object.keys((JSON.parse(file) as SyncFile).works)).not.toContain('4');
+    }
+  });
+
   it('makes fic pages for recs first, then rated fics, then the newest bookmarks', () => {
     const works = [
       work('1', { date_bookmarked: '2026-01-01' }),

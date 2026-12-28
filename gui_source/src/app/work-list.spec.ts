@@ -1,3 +1,4 @@
+import { MemoryStore } from './memory-store';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { WorkList } from './work-list';
@@ -830,5 +831,33 @@ describe('WorkList filtering by length, completion and Hardcover', () => {
     expect(shownTitles()).toEqual(['Middling and done']);
     await choose('syncedFilter', 'unsynced');
     expect(shownTitles().sort()).toEqual(['Long and going', 'No count', 'Short and done']);
+  });
+
+  it('never offers a work with no index entry to Hardcover - no Sync in its menu, not counted when ticked', async () => {
+    Object.defineProperty(TestBed.inject(HardcoverSession), 'configured', { value: () => true });
+    const unindexed = { ...SIZED[0], id: '777', title: 'Only a file', unindexed: true } as Bookmark;
+    const placeholder = { ...SIZED[0], id: '778', title: 'Only a number', placeholder: true } as Bookmark;
+    // a library open, so each entry has its menu
+    TestBed.inject(Library).store.set(new MemoryStore() as never);
+    await listing([SIZED[0], unindexed, placeholder]);
+    const list = fixture.componentInstance as unknown as { canSync(w: Bookmark): boolean };
+    expect(list.canSync(SIZED[0])).toBe(true);
+    expect(list.canSync(unindexed)).toBe(false);
+    expect(list.canSync(placeholder)).toBe(false);
+    const toggles = Array.from(element.querySelectorAll<HTMLButtonElement>('.entry-menu-toggle'));
+    expect(toggles.length).toBe(3);
+    let offeredCount = 0;
+    for (const toggle of toggles) {
+      toggle.click();
+      fixture.detectChanges();
+      const blurb = toggle.closest('.blurb')!;
+      const title = blurb.querySelector('a.title')?.textContent?.trim() ?? blurb.textContent!;
+      const offered = !!blurb.querySelector('.hardcover-now');
+      expect(offered, title).toBe(!/Only a (file|number)/.test(title));
+      if (offered) offeredCount++;
+      toggle.click();
+      fixture.detectChanges();
+    }
+    expect(offeredCount).toBe(1);
   });
 });
