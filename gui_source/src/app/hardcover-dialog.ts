@@ -164,6 +164,7 @@ export class HardcoverDialog {
       o.bookRecTag && o.bookRecName.trim() ? `"${o.bookRecName.trim()}" for a recommended bookmark` : '',
     ].filter(Boolean);
     if (onBook.length) lines.push(`Each fic's book on Hardcover gets ${onBook.join(', ')} as Tags, which everyone can see.`);
+    if (o.bookWarnings) lines.push("Each fic's AO3 archive warnings go on its book's Content Warnings, which everyone can see.");
     if (!o.onlyNew && (o.keepJournalTags || o.keepBookTags)) {
       const kept = [o.keepJournalTags ? 'journal entries' : '', o.keepBookTags ? 'books' : ''].filter(Boolean).join(' and ');
       lines.push(`Fics already in your Hardcover profile keep the tags on their ${kept} as they are: no new tags are added.`);

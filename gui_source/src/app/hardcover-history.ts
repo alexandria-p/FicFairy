@@ -137,6 +137,7 @@ export function syncSettings(options: Record<string, unknown>): string[] {
     options['bookRecTag'] ? `"${String(options['bookRecName'] ?? 'rec')}" for recs` : '',
   ].filter(Boolean);
   if (onBook.length) said.push(`book tags: ${onBook.join(', ')}`);
+  if (options['bookWarnings']) said.push('archive warnings as content warnings');
   said.push(`library entries visible to ${PRIVACY_WORDS[Number(options['entryPrivacy'] ?? 3)] ?? 'you only'}`);
   const lists = [
     options['useMainList'] ? `"${options['mainList']}"` : '',

@@ -131,6 +131,8 @@ export interface SyncOptions {
   bookAdditional: boolean;
   /** its rating and category, like Explicit and M/M */
   bookRating: boolean;
+  /** the fic's AO3 archive warnings as the book's Content Warnings - off to begin with */
+  bookWarnings: boolean;
   /** the reader's bookmark tags on the book too, rating tags and rec aside - off to begin with */
   bookBookmarkTags: boolean;
   /** tags of the reader's own, typed comma separated, on every book this sync tags - off to begin with */
@@ -177,6 +179,7 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   bookCharacters: false,
   bookAdditional: false,
   bookRating: false,
+  bookWarnings: false,
   bookBookmarkTags: false,
   useBookTags: false,
   bookCustomTags: '',
@@ -411,6 +414,18 @@ export interface Payload {
   lists: string[];
   /** the fic's own tags for its Hardcover book; null when not asked for */
   bookTags: string[] | null;
+  /** its AO3 archive warnings, for the book's Content Warnings - empty when not asked for, or none apply */
+  bookWarnings: string[];
+  /**
+   * the tags that are the reader's own bookmark tags, and none of the fic's AO3 tags or the
+   * reader's custom ones - sent as spoilers wherever they go; every other tag never is
+   */
+  spoilers: string[];
+}
+
+/** whether a tag goes up as a spoiler: only the reader's own bookmark tags do */
+export function isSpoiler(payload: Pick<Payload, 'spoilers'>, tag: string): boolean {
+  return (payload.spoilers ?? []).some((s) => norm(s) === norm(tag));
 }
 
 /** how a status is said in a sync's line - `read` as it always was */
@@ -512,14 +527,29 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
     ...(options.useBookTags ? typedTags(options.bookCustomTags) : []),
     ...(options.bookRecTag && work.bookmark_rec ? recTag(options.bookRecName) : []),
   ];
+  // a bookmark tag that is also one of the fic's AO3 tags, or a tag the reader typed, is not a spoiler
+  const notSpoilers = new Set(
+    [
+      ...ficTagsOf(work, EVERY_FIC_TAG),
+      ...typedTags(options.entryTag),
+      ...typedTags(options.bookCustomTags),
+      ...recTag(options.journalRecName),
+      ...recTag(options.bookRecName),
+    ].map(norm),
+  );
+  // "No Archive Warnings Apply" says there is none to give
+  const warnings = options.bookWarnings ? sameOnce(work.warnings ?? []).filter((w) => !/^no archive warnings/i.test(w)) : [];
   return {
+    bookWarnings: warnings,
+    spoilers: sameOnce(bookmarked).filter((tag) => !notSpoilers.has(norm(tag))),
     rating: typeof rated === 'number' ? rated : null,
     ratingConflict: rated === 'conflict',
     entry: journal ? text : null,
-    tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
+    // each tag once, case aside - Hardcover would read Fluff and fluff as the one tag
+    tags: sameOnce(tags),
     lists: [...new Set(lists)],
     // the book's tags, as chosen on the Library entries page; null when none of them is asked for
-    bookTags: anyKind(book) || options.bookBookmarkTags || options.useBookTags || options.bookRecTag ? sameOnce(onBook) : null,
+    bookTags: anyKind(book) || options.bookWarnings || options.bookBookmarkTags || options.useBookTags || options.bookRecTag ? sameOnce(onBook) : null,
   };
 }
 
@@ -544,6 +574,19 @@ function keepsBookTags(options: SyncOptions): boolean {
   return !!options.keepBookTags && !options.onlyNew;
 }
 
+/** the spoilers among some tags, only when there are any - so a print with none is what it always was */
+function spoilerMarks(payload: Payload, tags: string[]): string[][] {
+  const marked = tags.filter((tag) => isSpoiler(payload, tag));
+  return marked.length ? [marked] : [];
+}
+
+/** what the book's tags print as: as they always did, plus spoiler marks and warnings only when there are any */
+function bookPrint(payload: Payload): unknown {
+  const tags = payload.bookTags ?? [];
+  const extra = [...spoilerMarks(payload, tags), ...((payload.bookWarnings ?? []).length ? [{ warnings: payload.bookWarnings }] : [])];
+  return extra.length ? [tags, ...extra] : tags;
+}
+
 function fieldPrints(payload: Payload, options: SyncOptions): Record<string, string> {
   return {
     rating: fingerprint(payload.rating),
@@ -551,10 +594,10 @@ function fieldPrints(payload: Payload, options: SyncOptions): Record<string, str
     // unasked, so a fic synced before is not sent again for it
     notes: fingerprint(null),
     privacy: fingerprint(options.entryPrivacy),
-    journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags, options.journalPrivacy]),
+    journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags, options.journalPrivacy, ...spoilerMarks(payload, payload.tags)]),
     lists: fingerprint([payload.lists, options.listPrivacy]),
     // only when asked for: a new key would change every fic's fingerprint and send them all again
-    ...(payload.bookTags === null ? {} : { ficTags: fingerprint(payload.bookTags) }),
+    ...(payload.bookTags === null ? {} : { ficTags: fingerprint(bookPrint(payload)) }),
     // Read, as every sync before the choice was, adds nothing - or every fic would be sent again
     ...((options.status ?? STATUS_READ) === STATUS_READ ? {} : { status: fingerprint(options.status) }),
     // tags held back from fics already on the profile: turning that off again looks at every fic once more
@@ -1177,12 +1220,28 @@ export class HardcoverSync {
    * the tags this account already gave each book whose fic tags are to be sent, so sending ours
    * keeps them - only for the fics whose tags changed since they were last sent
    */
+  /**
+   * the name Hardcover gives its Content Warnings tag category, read once a sync from its own list
+   * (the docs name it nowhere exactly); "Content Warning" when the list cannot be read
+   */
+  private warningCategoryRead: Promise<string> | null = null;
+  private warningCategory(): Promise<string> {
+    this.warningCategoryRead ??= this.api
+      .query<{ tag_categories: { category: string | null; slug: string | null }[] }>('query { tag_categories(limit: 50) { category slug } }', {})
+      .then((data) => {
+        const found = (data.tag_categories ?? []).find((c) => /warning/i.test(`${c.category ?? ''} ${c.slug ?? ''}`) && c.category);
+        return found?.category ?? 'Content Warning';
+      })
+      .catch(() => 'Content Warning');
+    return this.warningCategoryRead;
+  }
+
   private async bookTagsOf(group: Bookmark[], books: Map<string, Found>, payloads: Map<string, Payload>): Promise<Map<number, BookTag[]>> {
     const found = new Map<number, BookTag[]>();
     const ids = group
       .filter((w) => {
         const tags = payloads.get(w.id!)!.bookTags;
-        return tags !== null && this.file.works[w.id!]?.fields?.['ficTags'] !== fingerprint(tags);
+        return tags !== null && this.file.works[w.id!]?.fields?.['ficTags'] !== fingerprint(bookPrint(payloads.get(w.id!)!));
       })
       .map((w) => books.get(w.id!)!.id);
     if (!ids.length) return found;
@@ -1294,7 +1353,7 @@ export class HardcoverSync {
     // journal entries are turned off; it is only no longer written
     const noteId = record.journal_id ?? notes.get(book.id);
     // a fic whose tags are left as they were: a new note carries none, and the sync's own note keeps its own
-    const tags = keep.journal ? [] : payload.tags.map((tag) => ({ tag, category: 'Tag', spoiler: false }));
+    const tags = keep.journal ? [] : payload.tags.map((tag) => ({ tag, category: 'Tag', spoiler: isSpoiler(payload, tag) }));
     if (payload.entry === null) {
       if (noteId) record.journal_id = noteId;
     } else if (!noteId) {
@@ -1334,11 +1393,26 @@ export class HardcoverSync {
     // the fic's own tags on its book: ours added to whatever this account tagged it with already,
     // since sending tags sets the account's tags on the book - never taken away when turned off
     if (payload.bookTags !== null && !keep.book && changedSince('ficTags') && tagged.has(book.id)) {
-      const kept = tagged.get(book.id)!;
+      // a tag of ours already there takes our spoiler mark: bookmark tags always spoilers, the rest never
+      const ours = new Set(payload.bookTags.map(norm));
+      let remarked = false;
+      const kept = tagged.get(book.id)!.map((t) => {
+        if (norm(t.category) !== 'tag' || !ours.has(norm(t.tag))) return t;
+        const spoiler = isSpoiler(payload, t.tag);
+        if (spoiler !== t.spoiler) remarked = true;
+        return { ...t, spoiler };
+      });
       const have = new Set(kept.map((t) => `${norm(t.category)}:${norm(t.tag)}`));
       const added = payload.bookTags.filter((tag) => !have.has(`tag:${norm(tag)}`));
-      if (added.length) {
-        const tags = [...kept, ...added.map((tag) => ({ tag, category: 'Tag', spoiler: false }))];
+      // the archive warnings go under Content Warnings, in whatever Hardcover calls that category
+      const warningCategory = payload.bookWarnings.length ? await this.warningCategory() : '';
+      const warned = payload.bookWarnings.filter((w) => !have.has(`${norm(warningCategory)}:${norm(w)}`));
+      if (added.length || warned.length || remarked) {
+        const tags = [
+          ...kept,
+          ...added.map((tag) => ({ tag, category: 'Tag', spoiler: isSpoiler(payload, tag) })),
+          ...warned.map((tag) => ({ tag, category: warningCategory, spoiler: false })),
+        ];
         await batch.add(`upsert_tags(id: ${book.id}, type: "Book", tags: ${gql(tags)}) { tags { tag } }`, (_result, error) =>
           fail('book tags')(error),
         );

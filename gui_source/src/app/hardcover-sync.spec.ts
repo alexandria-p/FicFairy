@@ -15,6 +15,7 @@ import {
   isSyncFile,
   payloadFor,
   ficTagsOf,
+  isSpoiler,
   EVERY_FIC_TAG,
   ratingFromTags,
   sameBook,
@@ -94,7 +95,10 @@ class FakeHardcover {
     return this.mutations.reduce((n, q) => n + (q.match(new RegExp(`${name}\\(`, 'g'))?.length ?? 0), 0);
   }
 
+  tagCategories: { category: string; slug: string }[] = [];
+
   private answer(query: string, variables: Record<string, unknown>): unknown {
+    if (query.includes('tag_categories')) return { tag_categories: this.tagCategories };
     if (query.includes('books_aggregate')) return { books_aggregate: { aggregate: { count: this.madeToday } } };
     if (query.includes('book_category_id: {_eq: 5}') && query.startsWith('query {')) {
       return { books: [{ literary_type_id: 1, editions: [{ reading_format_id: 4, edition_format: 'Web' }] }] };
@@ -337,6 +341,71 @@ describe('Hardcover sync', () => {
     expect(note).toContain('tag: "B"');
     expect(note).not.toContain('Heated Rivalry');
     expect(note).not.toContain('Explicit');
+  });
+
+  it("marks the reader's bookmark tags as spoilers and every other tag never, on the journal entry and the book", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    // 'Fluff' is a bookmark tag and the fic's own AO3 tag too: the AO3 tag wins, so not a spoiler
+    const fic = work('1', { bookmark_tags: ['dies at the end', 'fluff', '4 stars'] });
+    const options = { bookmarkTags: true, bookBookmarkTags: true, bookAdditional: true, journalAdditional: true, useEntryTag: true, entryTag: 'fic' };
+    await sync(fake, new MemoryStore(), options).run([fic]);
+    const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
+    for (const q of [sent.find((q) => q.includes('insert_reading_journal'))!, sent.find((q) => q.includes('upsert_tags(id: 1,'))!]) {
+      expect(q).toContain('tag: "dies at the end", category: "Tag", spoiler: true');
+      expect(q).toContain('tag: "Fluff", category: "Tag", spoiler: false');
+      expect(q).not.toMatch(/tag: "fluff"/);
+    }
+    expect(sent.find((q) => q.includes('insert_reading_journal'))).toContain('tag: "fic", category: "Tag", spoiler: false');
+    expect(sent.find((q) => q.includes('insert_reading_journal'))).toContain('tag: "Heated Rivalry", category: "Tag", spoiler: false');
+  });
+
+  it('marks a bookmark tag already on the book a spoiler, and only that, when the sync tags the book again', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    fake.taggings = [
+      { taggable_id: 1, spoiler: false, tag: { tag: 'dies at the end', tag_category: { category: 'Tag' } } },
+      { taggable_id: 1, spoiler: true, tag: { tag: 'my own', tag_category: { category: 'Tag' } } },
+    ];
+    await sync(fake, new MemoryStore(), { bookBookmarkTags: true }).run([work('1', { bookmark_tags: ['dies at the end'] })]);
+    const upsert = fake.mutations.flatMap((q) => q.split(/m\d+: /)).find((q) => q.includes('upsert_tags'))!;
+    expect(upsert).toContain('tag: "dies at the end", category: "Tag", spoiler: true');
+    // a tag of the reader's own, not ours, keeps its mark
+    expect(upsert).toContain('tag: "my own", category: "Tag", spoiler: true');
+  });
+
+  it("puts the fic's archive warnings under Content Warnings, in Hardcover's own name for it, only when asked", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    fake.taggings = [{ taggable_id: 1, spoiler: false, tag: { tag: 'Major Character Death', tag_category: { category: 'Content Warnings' } } }];
+    fake.books.push({ id: 2, slug: 'fic-2', title: 'Fic 2', authors: ['author2'] });
+    fake.tagCategories = [
+      { category: 'Genre', slug: 'genre' },
+      { category: 'Content Warnings', slug: 'content-warning' },
+    ];
+    const warnings = ['Graphic Depictions Of Violence', 'Major Character Death'];
+    const fic = work('1', { warnings });
+    await sync(fake, new MemoryStore(), { bookWarnings: true }).run([fic, work('2', { warnings })]);
+    const upsert = fake.mutations.flatMap((q) => q.split(/m\d+: /)).find((q) => q.includes('upsert_tags(id: 1,'))!;
+    expect(upsert).toContain('tag: "Graphic Depictions Of Violence", category: "Content Warnings", spoiler: false');
+    // one already there is kept as it is, not sent twice
+    expect(upsert.match(/Major Character Death/g)).toHaveLength(1);
+    // the category is read once a sync, however many books
+    expect(fake.requests.filter((r) => r.query.includes('tag_categories'))).toHaveLength(1);
+    // and with no list to read, the name the page shows
+    const other = new FakeHardcover();
+    other.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    await sync(other, new MemoryStore(), { bookWarnings: true }).run([fic]);
+    expect(other.mutations.join('\n')).toContain('category: "Content Warning", spoiler: false');
+    expect(payloadFor(work('1', { warnings: ['No Archive Warnings Apply'] }), { ...DEFAULT_SYNC_OPTIONS, bookWarnings: true }).bookWarnings).toEqual([]);
+    expect(payloadFor(fic, DEFAULT_SYNC_OPTIONS).bookWarnings).toEqual([]);
+  });
+
+  it('works out which tags are spoilers: the bookmark tags that are nothing else', () => {
+    const fic = work('1', { bookmark_tags: ['dies at the end', 'fluff', 'fic', '4 stars', 'rec'] });
+    expect(payloadFor(fic, { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: 'fic' }).spoilers).toEqual(['dies at the end']);
+    expect(isSpoiler(payloadFor(fic, DEFAULT_SYNC_OPTIONS), 'Dies At The End')).toBe(true);
+    expect(isSpoiler(payloadFor(fic, DEFAULT_SYNC_OPTIONS), 'Heated Rivalry')).toBe(false);
   });
 
   it("puts the fic's own AO3 tags on its journal entry only when asked", () => {

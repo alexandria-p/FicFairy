@@ -162,7 +162,7 @@
                   <input type="checkbox" name="bookBookmarkTags" [checked]="options().bookBookmarkTags" (change)="set('bookBookmarkTags', $any($event.target).checked)" />
                   Add your bookmark tags (if any)
                 </label>
-                <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>. Rating tags and <code>rec</code> are left out.</p>
+                <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>. Rating tags and <code>rec</code> are left out. They go up marked as spoilers.</p>
                 <label class="with-box">
                   <input type="checkbox" name="useBookTags" [checked]="options().useBookTags" (change)="set('useBookTags', $any($event.target).checked)" />
                   Add custom tags for every fic that is created/updated in this sync
@@ -177,6 +177,11 @@
                 @if (options().bookRecTag) {
                   <input class="text nested" type="text" name="bookRecName" aria-label="Tag for a recommended bookmark's book" [value]="options().bookRecName" (change)="set('bookRecName', $any($event.target).value.trim() || 'rec')" />
                 }
+                <label class="with-box">
+                  <input type="checkbox" name="bookWarnings" [checked]="options().bookWarnings" (change)="set('bookWarnings', $any($event.target).checked)" />
+                  Add AO3 archive warnings to Content Warnings (if any)
+                </label>
+                <p class="hint nested">Under <em>Content Warnings</em> on the book, not <em>Tags</em>. <em>No Archive Warnings Apply</em> is left out.</p>
                 @if (!options().onlyNew) {
                   <label class="with-box">
                     <input type="checkbox" name="keepBookTags" [checked]="options().keepBookTags" (change)="set('keepBookTags', $any($event.target).checked)" />
@@ -246,7 +251,7 @@
                     <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
                     Add your bookmark tags (if any)
                   </label>
-                  <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>. Rating tags are left out.</p>
+                  <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>. Rating tags are left out. They go up marked as spoilers.</p>
                   <label class="with-box">
                     <input type="checkbox" name="useEntryTag" [checked]="options().useEntryTag" (change)="set('useEntryTag', $any($event.target).checked)" />
                     Add custom tags for every fic that is created/updated in this sync
