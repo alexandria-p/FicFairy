@@ -69,6 +69,11 @@ export interface SyncOptions {
    * reading journal entry for its book - rather than updating it; off to begin with
    */
   onlyNew: boolean;
+  /**
+   * new tags - the journal note's and the fic's own on its book - on a fic already on the profile
+   * before this sync; off leaves the tags of such a fic as they were. On to begin with
+   */
+  tagExisting: boolean;
   /** the works ticked on the Works tab, by work number; null for the whole index */
   workIds: string[] | null;
   /** whether every synced fic goes on a list, and its name - kept when unticked, so ticking again brings it back */
@@ -118,6 +123,7 @@ export interface SyncOptions {
 export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   scope: 'all',
   onlyNew: false,
+  tagExisting: true,
   workIds: null,
   useMainList: true,
   mainList: 'Fanfiction',
@@ -967,11 +973,18 @@ export class HardcoverSync {
     for (const group of chunks(works, LOOKUP_CHUNK)) {
       const ids = group.map((w) => books.get(w.id!)!.id);
       const entries = await this.userBooks(ids);
+      // asked to leave the tags of fics already on the profile: which those are, before this sync writes anything
+      const existing = this.holdsTags ? new Set([...entries.keys(), ...(await this.journaled(ids))]) : new Set<number>();
       const notes = await this.notes(group, ids);
       const listed = await this.listed(ids, [...lists.values()]);
-      const tagged = await this.bookTagsOf(group, books, payloads);
+      const tagged = await this.bookTagsOf(
+        group.filter((w) => !existing.has(books.get(w.id!)!.id)),
+        books,
+        payloads,
+      );
       for (const work of group) {
-        await this.syncOne(work, books.get(work.id!)!, payloads.get(work.id!)!, entries, notes, listed, lists, batch, tagged);
+        const book = books.get(work.id!)!;
+        await this.syncOne(work, book, payloads.get(work.id!)!, entries, notes, listed, lists, batch, tagged, existing.has(book.id));
       }
       await batch.flush();
       done += group.length;
@@ -1012,17 +1025,27 @@ export class HardcoverSync {
    * The books, of those given, already on the reader's Hardcover profile: a status in their library,
    * or any reading journal entry - one request each per LOOKUP_CHUNK.
    */
+  /** whether fics already on the profile keep their tags - never asked when they are skipped outright */
+  private get holdsTags(): boolean {
+    return this.options.tagExisting === false && !this.options.onlyNew;
+  }
+
   private async onProfile(bookIds: number[]): Promise<Set<number>> {
     const there = new Set<number>();
     for (const ids of chunks(bookIds, LOOKUP_CHUNK)) {
       for (const id of (await this.userBooks(ids)).keys()) there.add(id);
-      const data = await this.api.query<{ reading_journals: { book_id: number }[] }>(
-        'query ($me: Int!, $ids: [Int!]) { reading_journals(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}, distinct_on: book_id, limit: 100) { book_id } }',
-        { me: this.account.id, ids },
-      );
-      for (const row of data.reading_journals ?? []) there.add(row.book_id);
+      for (const id of await this.journaled(ids)) there.add(id);
     }
     return there;
+  }
+
+  /** the books, of at most LOOKUP_CHUNK given, the reader has any reading journal entry for */
+  private async journaled(bookIds: number[]): Promise<Set<number>> {
+    const data = await this.api.query<{ reading_journals: { book_id: number }[] }>(
+      'query ($me: Int!, $ids: [Int!]) { reading_journals(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}, distinct_on: book_id, limit: 100) { book_id } }',
+      { me: this.account.id, ids: bookIds },
+    );
+    return new Set((data.reading_journals ?? []).map((row) => row.book_id));
   }
 
   private async userBooks(bookIds: number[]): Promise<Map<number, UserBook>> {
@@ -1099,6 +1122,8 @@ export class HardcoverSync {
     lists: Map<string, number>,
     batch: Batch,
     tagged: Map<number, BookTag[]> = new Map(),
+    /** on the profile before this sync, and its tags to be left as they were */
+    keepTags = false,
   ): Promise<void> {
     const id = work.id!;
     const record = this.track(id, { book_id: book.id, slug: book.slug || this.file.works[id]?.slug || '' });
@@ -1165,7 +1190,8 @@ export class HardcoverSync {
     // the note: the sync's own, written once and updated in place - and never taken away when
     // journal entries are turned off; it is only no longer written
     const noteId = record.journal_id ?? notes.get(book.id);
-    const tags = payload.tags.map((tag) => ({ tag, category: 'Tag', spoiler: false }));
+    // a fic whose tags are left as they were: a new note carries none, and the sync's own note keeps its own
+    const tags = keepTags ? [] : payload.tags.map((tag) => ({ tag, category: 'Tag', spoiler: false }));
     if (payload.entry === null) {
       if (noteId) record.journal_id = noteId;
     } else if (!noteId) {
@@ -1191,7 +1217,11 @@ export class HardcoverSync {
       record.journal_id = noteId;
       if (changedSince('journal')) {
         await batch.add(
-          `update_reading_journal(id: ${noteId}, object: ${gql({ entry: payload.entry, tags, privacy_setting_id: this.options.journalPrivacy })}) { id errors }`,
+          `update_reading_journal(id: ${noteId}, object: ${gql(
+            keepTags
+              ? { entry: payload.entry, privacy_setting_id: this.options.journalPrivacy }
+              : { entry: payload.entry, tags, privacy_setting_id: this.options.journalPrivacy },
+          )}) { id errors }`,
           (_result, error) => fail('journal note')(error),
         );
         changed.push('note');
@@ -1200,7 +1230,7 @@ export class HardcoverSync {
 
     // the fic's own tags on its book: ours added to whatever this account tagged it with already,
     // since sending tags sets the account's tags on the book - never taken away when turned off
-    if (payload.bookTags !== null && changedSince('ficTags') && tagged.has(book.id)) {
+    if (payload.bookTags !== null && !keepTags && changedSince('ficTags') && tagged.has(book.id)) {
       const kept = tagged.get(book.id)!;
       const have = new Set(kept.map((t) => `${norm(t.category)}:${norm(t.tag)}`));
       const added = payload.bookTags.filter((tag) => !have.has(`tag:${norm(tag)}`));

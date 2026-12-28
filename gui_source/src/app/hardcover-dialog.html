@@ -139,6 +139,20 @@
                   kept, and unticking this later takes none away.
                 </p>
               }
+              @if (!options().onlyNew) {
+                <label class="with-box">
+                  <input type="checkbox" name="tagExisting" [checked]="options().tagExisting" (change)="set('tagExisting', $any($event.target).checked)" />
+                  Add new tags to fics already in your Hardcover profile
+                </label>
+                <p class="hint nested tag-existing-hint">
+                  @if (options().tagExisting) {
+                    Applies to your bookmark tags on the journal entry and the fic's own tags on its book, if you choose them.
+                  } @else {
+                    A fic already in your Hardcover profile - with a status in your library, or any reading journal entry - keeps
+                    its tags exactly as they are: no new tags on its journal entry or its book. Fics new to your profile still get them.
+                  }
+                </p>
+              }
               <label class="row">
                 Who can see your library entries
                 <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">

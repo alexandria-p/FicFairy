@@ -126,6 +126,8 @@ export class HardcoverDialog {
     } else {
       lines.push('No journal entries.');
     }
+    if (!o.onlyNew && o.tagExisting === false)
+      lines.push('Fics already in your Hardcover profile keep their tags as they are: no new tags are added to them.');
     if (o.ficTags) lines.push("Each fic's own AO3 tags are added to its book's Tags on Hardcover, which everyone can see.");
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',

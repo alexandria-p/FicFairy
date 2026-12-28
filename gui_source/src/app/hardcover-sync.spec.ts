@@ -545,6 +545,37 @@ describe('Hardcover sync', () => {
     expect(fake.requests.filter((r) => r.query.includes('books(where: {title')).length).toBe(1);
   });
 
+  it('leaves the tags of a fic already on the profile as they were when asked, and still tags a new one', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [1, 2, 3].map((n) => ({ id: n, slug: `fic-${n}`, title: `Fic ${n}`, authors: [`author${n}`] }));
+    // 1 is in the library, 2 has only a journal entry of the reader's, 3 is new to the profile
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
+    fake.journaled = [2];
+    const fic = (id: string) => work(id, { bookmark_notes: 'yes', bookmark_tags: ['comfort'] });
+    await sync(fake, new MemoryStore(), { tagExisting: false, ficTags: true, bookmarkTags: true }).run([fic('1'), fic('2'), fic('3')]);
+    const notes = fake.mutations.flatMap((q) => q.split(/m\d+: /)).filter((q) => q.includes('insert_reading_journal'));
+    expect(notes).toHaveLength(3);
+    expect(notes.find((q) => q.includes('book_id: 1,'))).toContain('tags: []');
+    expect(notes.find((q) => q.includes('book_id: 2,'))).toContain('tags: []');
+    expect(notes.find((q) => q.includes('book_id: 3,'))).toContain('tag: "comfort"');
+    const upserts = fake.mutations.flatMap((q) => q.split(/m\d+: /)).filter((q) => q.includes('upsert_tags'));
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0]).toContain('upsert_tags(id: 3,');
+  });
+
+  it("updates the sync's own note on a fic already there without touching its tags, when asked", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1', { bookmark_notes: 'first' })]);
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
+    fake.requests = [];
+    await sync(fake, store, { tagExisting: false }).run([work('1', { bookmark_notes: 'second' })]);
+    const update = fake.mutations.find((q) => q.includes('update_reading_journal('))!;
+    expect(update).toContain('entry: "second"');
+    expect(update).not.toContain('tags');
+  });
+
   it('updates fics already on the profile by default', async () => {
     const fake = new FakeHardcover();
     fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];

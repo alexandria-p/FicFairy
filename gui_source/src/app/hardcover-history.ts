@@ -96,6 +96,7 @@ export function syncSettings(options: Record<string, unknown>): string[] {
   if (ticked) said.push(`${ticked} ticked ${ticked === 1 ? 'fic' : 'fics'}`);
   else said.push(options['scope'] === 'recs' ? 'recs only' : 'all fics');
   if (options['onlyNew']) said.push('only fics not yet on Hardcover');
+  else if (options['tagExisting'] === false) said.push('no new tags on fics already on Hardcover');
   if (options['create'] === false) said.push('no new books made');
   if (options['rate'] !== false) said.push('rated from bookmark tags');
   if (options['notesComment']) said.push('comment in private notes');

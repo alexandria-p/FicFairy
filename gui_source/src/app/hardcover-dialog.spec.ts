@@ -117,6 +117,8 @@ describe('the Sync with Hardcover window', () => {
     expect(legends()).toEqual(['Library entries']);
     expect(w.el.textContent).toContain('Each fic goes into your Hardcover library as Read.');
     expect(w.box('rate').checked).toBe(true);
+    expect(w.box('tagExisting').checked).toBe(true);
+    expect(w.el.querySelector('.tag-existing-hint')!.textContent).toContain('bookmark tags');
     expect(w.el.querySelector('input[name=notesComment]')).toBeNull();
     const status = w.el.querySelector<HTMLSelectElement>('select[name=status]')!;
     expect(status.value).toBe('3');
