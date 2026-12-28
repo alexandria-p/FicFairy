@@ -437,6 +437,12 @@
                   FicFairy.
                 </li>
               }
+              @if (r.describedIds?.length) {
+                <li>
+                  {{ r.describedIds!.length }} {{ r.describedIds!.length === 1 ? 'book' : 'books' }} already on Hardcover had no
+                  description - the fic's summary was added.
+                </li>
+              }
               @if (r.waiting.length) {
                 <li class="waiting">
                   @if (r.limitReached) {

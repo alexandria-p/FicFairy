@@ -12,7 +12,7 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
 
 ## What it does for each fic
 
-- **Finds the fic on Hardcover** by its title and author. If it is not there, it **adds it to Hardcover's database**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with its summary as the description, then its fandoms in brackets - for example *(Heated Rivalry, Hockey RPF fanfiction)*.
+- **Finds the fic on Hardcover** by its title and author. If it is not there, it **adds it to Hardcover's database**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with its summary as the description, then its fandoms in brackets - for example *(Heated Rivalry, Hockey RPF fanfiction)*. A fic already on Hardcover whose book has **no description** gets the same one; this is not a new book, so it does not count toward the 50 a day.
 - **Adds it to your profile** as *Read*, at the privacy you choose (only you, to begin with).
 - **Rates it**, if you tick *Rate from bookmark tags*: a bookmark tag like `4`, `4.5`, `4 stars` or `⭐⭐⭐⭐`. Two tags that disagree give no rating, and the sync says so. Change the rating tag later and the next sync updates the star rating; a rating you set by hand on Hardcover is kept until the tag changes.
 - **Writes a reading journal entry**, if you tick *Yes, create a journal entry for each fic* (on to begin with). The choices under it:

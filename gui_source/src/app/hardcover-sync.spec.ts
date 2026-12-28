@@ -64,7 +64,8 @@ function work(id: string, extra: Partial<Bookmark> = {}): Bookmark {
 class FakeHardcover {
   requests: { query: string; variables: Record<string, unknown>; cost: number }[] = [];
   /** books on Hardcover, by title */
-  books: { id: number; slug: string; title: string; authors: string[] }[] = [];
+  /** a book's description: a fake book has one unless set to '' */
+  books: { id: number; slug: string; title: string; authors: string[]; description?: string }[] = [];
   /** how many books this account made in the last day, as Hardcover counts */
   madeToday = 0;
   /** a new book's page address only once its details are set ('update'), or only later ('later') */
@@ -115,7 +116,11 @@ class FakeHardcover {
     }
     if (query.includes('books(where: {id')) {
       const ids = variables['ids'] as number[];
-      return { books: this.books.filter((b) => ids.includes(b.id)).map((b) => ({ id: b.id, slug: b.slug })) };
+      return {
+        books: this.books
+          .filter((b) => ids.includes(b.id))
+          .map((b) => ({ id: b.id, slug: b.slug, description: b.description ?? 'Already described.' })),
+      };
     }
     if (query.includes('search(')) return { search: { results: { hits: [] } } };
     if (query.includes('authors(where')) return { authors: [] };
@@ -489,6 +494,33 @@ describe('Hardcover sync', () => {
     expect(worksToSync(works, DEFAULT_SYNC_OPTIONS).map((w) => w.id)).toEqual(['1', '2']);
     expect(worksToSync(works, { ...DEFAULT_SYNC_OPTIONS, scope: 'recs' }).map((w) => w.id)).toEqual(['1']);
     expect(worksToSync(works, { ...DEFAULT_SYNC_OPTIONS, workIds: ['2', '3'] }).map((w) => w.id)).toEqual(['2']);
+  });
+
+  it('gives a book already on Hardcover with no description the fic\'s, once, without counting it toward the 50 a day', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [
+      { id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'], description: '' },
+      { id: 2, slug: 'fic-2', title: 'Fic 2', authors: ['author2'], description: 'Written by a librarian.' },
+    ];
+    fake.madeToday = 50; // the daily allowance spent: filling a description needs none of it
+    const store = new MemoryStore();
+    const first = await sync(fake, store).run([work('1'), work('2')]);
+    const filled = fake.mutations.filter((q) => q.includes('update_book('));
+    expect(filled).toHaveLength(1);
+    expect(filled[0]).toContain('update_book(id: 1,');
+    expect(filled[0]).toContain('A summary.');
+    expect(filled[0]).not.toContain('book_category_id');
+    expect(first.describedIds).toEqual(['1']);
+    expect(first.booksMade).toBe(0);
+    const file = fileIn(store);
+    expect(file.works['1'].described).toBe(true);
+    expect(file.works['2'].described).toBe(true);
+
+    // syncing again asks nothing about either
+    const asked = fake.requests.length;
+    await sync(fake, store).run([work('1'), work('2')]);
+    expect(fake.requests.slice(asked).some((r) => r.query.includes('description'))).toBe(false);
+    expect(fake.mutations.filter((q) => q.includes('update_book('))).toHaveLength(1);
   });
 
   it('never sends a work without an index entry to Hardcover - not in a whole sync, and not when ticked', async () => {

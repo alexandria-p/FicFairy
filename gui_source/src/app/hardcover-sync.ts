@@ -210,6 +210,8 @@ export interface WorkSync {
   /** a fingerprint of each field last sent: one the bookmark has not changed is left as it is */
   fields?: Record<string, string>;
   syncs?: { at: string; did: 'made' | 'updated'; changed: string[] }[];
+  /** the book's description was looked at - filled by this sync, or already there - so it is never asked about again */
+  described?: boolean;
 }
 
 export interface SyncResult {
@@ -227,6 +229,8 @@ export interface SyncResult {
   addedIds?: string[];
   updatedIds?: string[];
   booksMadeIds?: string[];
+  /** books already on Hardcover with no description, given the fic's - absent on a file from before */
+  describedIds?: string[];
   limitReached: boolean;
   /** fics that need a fic page this sync could not make: the daily limit, or not asked to */
   waiting: SyncProblem[];
@@ -784,6 +788,7 @@ export class HardcoverSync {
       addedIds: [],
       updatedIds: [],
       booksMadeIds: [],
+      describedIds: [],
       limitReached: false,
       waiting: [],
       failures: [],
@@ -839,6 +844,7 @@ export class HardcoverSync {
       this.result.unchanged = candidates.length - todo.length;
       if (this.result.unchanged) say(`${this.result.unchanged} fics unchanged since they were last synced - passed over.`);
       if (!todo.length) {
+        await this.fillDescriptions(candidates);
         this.result.finished = true;
         return this.result;
       }
@@ -850,6 +856,7 @@ export class HardcoverSync {
       // profile entries go in the same order fics are added in, so a sync stopped part-way has done the ones that matter most
       const ready = creationOrder(todo, this.options).filter((w) => books.has(w.id!));
       await this.syncEntries(ready, books, payloads);
+      await this.fillDescriptions(candidates);
       // the last chance in this sync for a new book's page address - asked only if one is missing
       await this.fillSlugs();
       this.result.finished = true;
@@ -1100,7 +1107,7 @@ export class HardcoverSync {
           this.result.notFiled!.push({ id: work.id!, title: work.title, error: why || 'not in the Fan Fiction category' });
           this.report.line(`work ${work.id}: added to Hardcover's database, but not filed as Fan Fiction${why ? ` (${why})` : ''} - set it by hand on Hardcover`);
         }
-        this.track(work.id!, { book_id: book.id, slug: book.slug ?? '', created_at: new Date(this.now()).toISOString() });
+        this.track(work.id!, { book_id: book.id, slug: book.slug ?? '', created_at: new Date(this.now()).toISOString(), described: true });
         this.report.line(`work ${work.id}: added ${work.title} to Hardcover's database`);
       }
       return { found: { id: book.id, slug: book.slug ?? '' }, created };
@@ -1109,6 +1116,55 @@ export class HardcoverSync {
       this.fail(work, `could not add it to Hardcover's database: ${describe(error)}`);
       return null;
     }
+  }
+
+  /**
+   * A fic's book already on Hardcover with no description is given the one a made book gets -
+   * filling an empty field, which `write:catalog:append` allows. Not a new book, so not counted
+   * toward the 50 a day. Each book is looked at once (`described`), so a sync after costs nothing.
+   */
+  private async fillDescriptions(works: Bookmark[]): Promise<void> {
+    const targets = works.filter((w) => {
+      const known = this.file.works[w.id!];
+      return known?.book_id && !known.described;
+    });
+    if (!targets.length) return;
+    const batch = new Batch(this.api);
+    let filled = 0;
+    for (const group of chunks(targets, LOOKUP_CHUNK)) {
+      const ids = [...new Set(group.map((w) => this.file.works[w.id!].book_id))];
+      const data = await this.api.query<{ books: { id: number; description: string | null }[] }>(
+        'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id description } }',
+        { ids },
+      );
+      const rows = new Map((data.books ?? []).map((b) => [b.id, b.description ?? '']));
+      for (const work of group) {
+        const record = this.file.works[work.id!];
+        if (!rows.has(record.book_id)) continue; // not read: asked about again next time
+        if (rows.get(record.book_id)!.trim()) {
+          record.described = true;
+          continue;
+        }
+        const description = descriptionFor(work);
+        if (!description.trim()) continue;
+        rows.set(record.book_id, description); // a second fic on the same book is not sent again
+        await batch.add(
+          `update_book(id: ${record.book_id}, book: ${gql({ dto: { description } })}) { errors book { id } }`,
+          (answer, error) => {
+            const why = error || ((answer?.['errors'] as string[] | null) ?? []).join('; ');
+            if (why || !answer) {
+              this.report.line(`work ${work.id}: its book on Hardcover has no description, and one could not be added${why ? ` (${why})` : ''}`);
+              return;
+            }
+            record.described = true;
+            this.result.describedIds!.push(work.id!);
+            filled++;
+          },
+        );
+      }
+    }
+    await batch.flush();
+    if (filled) this.report.line(`${filled} ${filled === 1 ? 'book' : 'books'} already on Hardcover had no description - added the fic's.`);
   }
 
   // endregion
