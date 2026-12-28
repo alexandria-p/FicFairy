@@ -112,7 +112,7 @@ describe('the Sync with Hardcover window', () => {
     expect(w.el.textContent).toContain('Each fic goes into your Hardcover library as Read.');
     expect(w.box('rate').checked).toBe(true);
     expect(w.box('tagExisting').checked).toBe(true);
-    expect(w.el.querySelector('.tag-existing-hint')!.textContent).toContain('bookmark tags');
+    expect(w.el.querySelector('.tag-existing-hint')!.textContent).toContain('every tag you choose');
     expect(w.el.querySelector('input[name=notesComment]')).toBeNull();
     const status = w.el.querySelector<HTMLSelectElement>('select[name=status]')!;
     expect(status.value).toBe('3');
@@ -171,7 +171,7 @@ describe('the Sync with Hardcover window', () => {
     expect(review).toContain('Sync all');
     expect(review).toContain('Fics already on your Hardcover profile are updated.');
     expect(review).toContain('Each is marked Read in your library');
-    expect(review).toContain('A journal entry for each fic with your bookmark comment to add, tagged with its fandoms and rec, visible to your followers.');
+    expect(review).toContain('A journal entry for each fic with a bookmark comment to add, tagged with its fandoms and rec, visible to your followers.');
     expect(review).not.toContain('rivate notes');
     expect(review).toContain(
       'Lists: every fic added to "Fanfiction" list on Hardcover, any recs added to "Fanfiction recs" list on Hardcover. ' +

@@ -110,19 +110,18 @@ export class HardcoverDialog {
     const custom = (on: boolean, text: string) => (on ? typedTags(text) : []);
     if (o.journal) {
       const entryCustom = custom(o.useEntryTag, o.entryTag);
-      const content = [
-        o.journalComment ? 'your bookmark comment' : '',
+      const tagged = [
+        ...entryCustom.map((t) => `"${t}"`),
         o.journalFicTags ? "the fic's own AO3 tags" : '',
         o.bookmarkTags ? 'your bookmark tags' : '',
       ].filter(Boolean);
+      const tagWords = [...tagged, 'its fandoms and rec'].join(', ');
+      const holding = o.journalComment ? ', holding your bookmark comment' : '';
       if (entryCustom.length) {
-        lines.push(
-          `A journal entry for every fic${content.length ? `, holding ${content.join(', ')}` : ''}, tagged with ${entryCustom.map((t) => `"${t}"`).join(', ')}, its fandoms and rec, visible to ${seen(o.journalPrivacy)}.`,
-        );
-      } else if (content.length) {
-        lines.push(
-          `A journal entry for each fic with ${content.join(' or ')} to add, tagged with its fandoms and rec, visible to ${seen(o.journalPrivacy)}. Fics with none of that get no entry.`,
-        );
+        lines.push(`A journal entry for every fic${holding}, tagged with ${tagWords}, visible to ${seen(o.journalPrivacy)}.`);
+      } else if (o.journalComment || tagged.length) {
+        const any = [o.journalComment ? 'a bookmark comment' : '', ...tagged].filter(Boolean).join(' or ');
+        lines.push(`A journal entry for each fic with ${any} to add, tagged with ${tagWords}, visible to ${seen(o.journalPrivacy)}. Fics with none of that get no entry.`);
       } else {
         lines.push('No journal entries - nothing is chosen to put in one.');
       }
