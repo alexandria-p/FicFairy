@@ -42,7 +42,7 @@ Hardcover lets an account add **50 new books a day**. The sync counts what your 
 
 ## Syncing again
 
-Syncing again only changes what changed in your bookmarks since the last sync. A fic whose bookmark has not changed is passed over without asking Hardcover anything. Anything you edited on Hardcover yourself is kept, unless that part of your bookmark changed since. A fic is only ever taken off your recs list, and only when the sync put it there and it is no longer a rec.
+Syncing again only changes what changed in your bookmarks since the last sync. A fic whose bookmark has not changed is passed over without asking Hardcover anything. Anything you edited on Hardcover yourself is kept, unless that part of your bookmark changed since. A fic is only ever taken off your recs list, and only when the sync put it there and it is no longer a rec. The journal entry FicFairy wrote is updated in place - its text and whole tag list replaced - and journal entries you wrote yourself are never touched. Nothing is ever deleted: a fic left with nothing to put in its journal entry (its only comment deleted, with no tags chosen) keeps its entry exactly as it was, comment included, and tags on a book are never taken off.
 
 FicFairy keeps track of what it has synced in `hardcover/<your Hardcover account number>.json` in your library. A synced fic has a sync icon beside its date on the Works tab; it links to the fic on Hardcover.
 

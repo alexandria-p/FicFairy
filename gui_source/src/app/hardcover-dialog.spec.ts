@@ -182,6 +182,7 @@ describe('the Sync with Hardcover window', () => {
     expect(review).toContain('Each is marked Read in your library');
     expect(review).toContain('A journal entry for each fic with a bookmark comment to add, tagged with its fandoms and rec, visible to your followers.');
     expect(review).not.toContain('rivate notes');
+    expect(w.el.querySelector('.how-it-works .never-deleted')!.textContent).toContain('keeps its entry exactly as it was, comment included');
     expect(review).toContain(
       'Lists: every fic added to "Fanfiction" list on Hardcover, any recs added to "Fanfiction recs" list on Hardcover. ' +
         'If a new list needs to be made, it will only be visible to you.',
