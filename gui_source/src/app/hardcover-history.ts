@@ -89,6 +89,18 @@ function newId(): string {
 
 const PRIVACY_WORDS: Record<number, string> = { 1: 'everyone', 2: 'your followers', 3: 'you only' };
 
+/** which kinds of a fic's AO3 tags went on its journal entry or book, beyond fandoms on a journal entry */
+function kindWords(options: Record<string, unknown>, on: 'journal' | 'book', before: string): string {
+  const kinds = [
+    options[`${on}Rating`] ? 'rating and category' : '',
+    on === 'book' && options['bookFandoms'] ? 'fandoms' : '',
+    options[`${on}Relationships`] ? 'relationships' : '',
+    options[`${on}Characters`] ? 'characters' : '',
+    options[`${on}Additional`] ? 'remaining tags' : '',
+  ].filter(Boolean);
+  return kinds.length ? `AO3 ${kinds.join(', ')}` : before;
+}
+
 /** what a sync was told to do, in words, for History's Options line */
 export function syncSettings(options: Record<string, unknown>): string[] {
   const said: string[] = [];
@@ -107,7 +119,8 @@ export function syncSettings(options: Record<string, unknown>): string[] {
   if (options['journal'] !== false) {
     const parts = [
       options['journalComment'] !== false ? 'the comment' : '',
-      options['journalFicTags'] ? 'AO3 tags' : '',
+      kindWords(options, 'journal', options['journalFicTags'] ? 'AO3 tags' : ''),
+      options['journalFandoms'] === false ? 'no fandoms' : '',
       options['bookmarkTags'] ? 'bookmark tags' : '',
       options['journalRecTag'] === false ? 'no rec tag' : options['journalRecName'] && options['journalRecName'] !== 'rec' ? `"${String(options['journalRecName'])}" for recs` : '',
       options['useEntryTag'] && String(options['entryTag'] ?? '').trim() ? `tags "${options['entryTag']}"` : '',
@@ -118,7 +131,7 @@ export function syncSettings(options: Record<string, unknown>): string[] {
     said.push('no journal entries');
   }
   const onBook = [
-    options['ficTags'] ? 'AO3 tags' : '',
+    kindWords(options, 'book', options['ficTags'] ? 'AO3 tags' : ''),
     options['bookBookmarkTags'] ? 'bookmark tags' : '',
     options['useBookTags'] && String(options['bookCustomTags'] ?? '').trim() ? `tags "${options['bookCustomTags']}"` : '',
     options['bookRecTag'] ? `"${String(options['bookRecName'] ?? 'rec')}" for recs` : '',

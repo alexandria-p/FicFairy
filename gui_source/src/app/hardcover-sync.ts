@@ -104,8 +104,13 @@ export interface SyncOptions {
   journal: boolean;
   /** the bookmark comment as the journal entry's text - on to begin with */
   journalComment: boolean;
-  /** the fic's own AO3 tags on its journal entry too - off to begin with */
-  journalFicTags: boolean;
+  /** which of the fic's own AO3 tags go on its journal entry - fandoms on to begin with, as they always went */
+  journalFandoms: boolean;
+  journalRelationships: boolean;
+  journalCharacters: boolean;
+  journalAdditional: boolean;
+  /** its rating and category, like Explicit and M/M */
+  journalRating: boolean;
   /**
    * tags of the reader's own, typed comma separated, on every journal entry this sync makes or
    * updates - off to begin with. Kept under its old name, from when it was one tag
@@ -117,10 +122,15 @@ export interface SyncOptions {
   rate: boolean;
   bookmarkTags: boolean;
   /**
-   * the fic's own AO3 tags - fandoms, relationships, characters, additional tags - as your tags on
-   * its Hardcover book (Genres, Moods & Tags > Tags); off to begin with, as book tags are public
+   * which of the fic's own AO3 tags go on its Hardcover book as the account's tags (Genres, Moods &
+   * Tags > Tags) - all off to begin with, as book tags are public
    */
-  ficTags: boolean;
+  bookFandoms: boolean;
+  bookRelationships: boolean;
+  bookCharacters: boolean;
+  bookAdditional: boolean;
+  /** its rating and category, like Explicit and M/M */
+  bookRating: boolean;
   /** the reader's bookmark tags on the book too, rating tags and rec aside - off to begin with */
   bookBookmarkTags: boolean;
   /** tags of the reader's own, typed comma separated, on every book this sync tags - off to begin with */
@@ -152,13 +162,21 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   skipFandoms: [],
   journal: true,
   journalComment: true,
-  journalFicTags: false,
+  journalFandoms: true,
+  journalRelationships: false,
+  journalCharacters: false,
+  journalAdditional: false,
+  journalRating: false,
   useEntryTag: false,
   entryTag: '',
   rate: true,
   status: STATUS_READ,
   bookmarkTags: false,
-  ficTags: false,
+  bookFandoms: false,
+  bookRelationships: false,
+  bookCharacters: false,
+  bookAdditional: false,
+  bookRating: false,
   bookBookmarkTags: false,
   useBookTags: false,
   bookCustomTags: '',
@@ -406,12 +424,52 @@ function sameOnce(tags: string[]): string[] {
   return tags.map((tag) => tag.trim()).filter((tag) => tag && !seen.has(norm(tag)) && !!seen.add(norm(tag)));
 }
 
-/** a fic's own AO3 tags, in AO3's order: fandoms, relationships, characters, then additional tags */
-export function ficTagsOf(work: Bookmark): string[] {
+/** which kinds of a fic's own AO3 tags to take */
+export interface FicTagKinds {
+  fandoms: boolean;
+  relationships: boolean;
+  characters: boolean;
+  additional: boolean;
+  /** the rating and category, like Explicit and M/M */
+  rating: boolean;
+}
+
+export const EVERY_FIC_TAG: FicTagKinds = { fandoms: true, relationships: true, characters: true, additional: true, rating: true };
+
+/**
+ * a fic's own AO3 tags of the kinds asked for, in AO3's order: rating and category, fandoms,
+ * relationships, characters, then additional tags - each once
+ */
+export function ficTagsOf(work: Bookmark, kinds: FicTagKinds = { ...EVERY_FIC_TAG, rating: false }): string[] {
   const t = work.tags;
-  const all = [...(work.fandoms ?? []), ...(t?.relationships ?? []), ...(t?.characters ?? []), ...(t?.additional ?? [])];
-  const seen = new Set<string>();
-  return all.map((tag) => tag.trim()).filter((tag) => tag && !seen.has(norm(tag)) && !!seen.add(norm(tag)));
+  const all = [
+    ...(kinds.rating ? [t?.rating ?? '', ...(t?.categories ?? [])] : []),
+    ...(kinds.fandoms ? (work.fandoms ?? []) : []),
+    ...(kinds.relationships ? (t?.relationships ?? []) : []),
+    ...(kinds.characters ? (t?.characters ?? []) : []),
+    ...(kinds.additional ? (t?.additional ?? []) : []),
+  ];
+  return sameOnce(all);
+}
+
+/** the kinds of AO3 tag chosen for the book, or for the journal entry */
+export function bookKinds(o: SyncOptions): FicTagKinds {
+  return { fandoms: o.bookFandoms, relationships: o.bookRelationships, characters: o.bookCharacters, additional: o.bookAdditional, rating: o.bookRating };
+}
+
+export function journalKinds(o: SyncOptions): FicTagKinds {
+  return {
+    fandoms: o.journalFandoms !== false,
+    relationships: o.journalRelationships,
+    characters: o.journalCharacters,
+    additional: o.journalAdditional,
+    rating: o.journalRating,
+  };
+}
+
+/** whether any kind is chosen */
+export function anyKind(kinds: FicTagKinds): boolean {
+  return Object.values(kinds).some(Boolean);
 }
 
 /** the tag for a recommended bookmark, as typed - `rec` when never set, none when emptied */
@@ -429,12 +487,13 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   const rated = options.rate ? ratingFromTags(work.bookmark_tags ?? []) : null;
   // the reader's own bookmark tags: a rating and rec are said elsewhere, so they are never copied
   const bookmarked = (work.bookmark_tags ?? []).filter((t) => !isRatingTag(t) && t.trim() && t.trim().toLowerCase() !== 'rec');
-  const fic = ficTagsOf(work);
+  const journalTags = journalKinds(options);
+  const book = bookKinds(options);
   // what the reader chose to put on a journal entry - any of it makes the fic one
   const custom = options.useEntryTag ? typedTags(options.entryTag) : [];
-  const chosen = [...(options.journalFicTags ? fic : []), ...(options.bookmarkTags ? bookmarked : [])];
-  // fandoms and rec go on every entry made, but never make one on their own
-  const tags = [...custom, ...(work.fandoms ?? []), ...(work.bookmark_rec && options.journalRecTag !== false ? recTag(options.journalRecName) : []), ...chosen];
+  const chosen = [...ficTagsOf(work, { ...journalTags, fandoms: false }), ...(options.bookmarkTags ? bookmarked : [])];
+  // fandoms and rec go on every entry made, when chosen, but never make one on their own
+  const tags = [...custom, ...(journalTags.fandoms ? (work.fandoms ?? []) : []), ...(work.bookmark_rec && options.journalRecTag !== false ? recTag(options.journalRecName) : []), ...chosen];
   const lists: string[] = [];
   if (options.useMainList && options.mainList.trim()) lists.push(options.mainList.trim());
   if (options.fandomLists) {
@@ -448,7 +507,7 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   // a journal entry only for a fic with something chosen to put in it
   const journal = options.journal && (!!text.trim() || chosen.length > 0 || custom.length > 0);
   const onBook = [
-    ...(options.ficTags ? fic : []),
+    ...ficTagsOf(work, book),
     ...(options.bookBookmarkTags ? bookmarked : []),
     ...(options.useBookTags ? typedTags(options.bookCustomTags) : []),
     ...(options.bookRecTag && work.bookmark_rec ? recTag(options.bookRecName) : []),
@@ -460,7 +519,7 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
     tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
     lists: [...new Set(lists)],
     // the book's tags, as chosen on the Library entries page; null when none of them is asked for
-    bookTags: options.ficTags || options.bookBookmarkTags || options.useBookTags || options.bookRecTag ? sameOnce(onBook) : null,
+    bookTags: anyKind(book) || options.bookBookmarkTags || options.useBookTags || options.bookRecTag ? sameOnce(onBook) : null,
   };
 }
 

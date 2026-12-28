@@ -129,12 +129,35 @@
                 fic's star rating in your library.
               </p>
               <p class="hint">Tags for each fic's book on Hardcover (<em>Genres, Moods &amp; Tags</em>, under <em>Tags</em>, as yours):</p>
+              <p class="hint fic-tags-hint">
+                Tags on a book are public: everyone sees them on its page. Tags you already gave the book are kept, and unticking
+                these later takes none away.
+              </p>
               <div class="nested">
-                <label class="with-box">
-                  <input type="checkbox" name="ficTags" [checked]="options().ficTags" (change)="set('ficTags', $any($event.target).checked)" />
-                  Add the fic's own AO3 tags
-                </label>
-                <p class="hint nested">Its fandoms, relationships, characters and additional tags.</p>
+                <fieldset class="ao3-tags">
+                  <legend>The fic's own AO3 tags</legend>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookFandoms" [checked]="options().bookFandoms" (change)="set('bookFandoms', $any($event.target).checked)" />
+                    Add fandoms as tags
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookRelationships" [checked]="options().bookRelationships" (change)="set('bookRelationships', $any($event.target).checked)" />
+                    Add relationships as tags
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookCharacters" [checked]="options().bookCharacters" (change)="set('bookCharacters', $any($event.target).checked)" />
+                    Add characters as tags
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookAdditional" [checked]="options().bookAdditional" (change)="set('bookAdditional', $any($event.target).checked)" />
+                    Add remaining tags
+                  </label>
+                  <p class="hint nested">Freeforms - the additional tags.</p>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookRating" [checked]="options().bookRating" (change)="set('bookRating', $any($event.target).checked)" />
+                    Add rating and category (Explicit, M/M etc) as tags
+                  </label>
+                </fieldset>
                 <label class="with-box">
                   <input type="checkbox" name="bookBookmarkTags" [checked]="options().bookBookmarkTags" (change)="set('bookBookmarkTags', $any($event.target).checked)" />
                   Add your bookmark tags (if any)
@@ -167,12 +190,6 @@
                     </p>
                   }
                 }
-                @if (options().ficTags || options().bookBookmarkTags || options().useBookTags || options().bookRecTag) {
-                  <p class="hint nested fic-tags-hint">
-                    Tags on a book are public: everyone sees them on its page. Tags you already gave the book are kept, and unticking
-                    these later takes none away.
-                  </p>
-                }
               </div>
               <label class="row">
                 Who can see your library entries
@@ -201,11 +218,30 @@
                     <input type="checkbox" name="journalComment" [checked]="options().journalComment" (change)="set('journalComment', $any($event.target).checked)" />
                     Add the bookmark comment to the journal entry
                   </label>
-                  <label class="with-box">
-                    <input type="checkbox" name="journalFicTags" [checked]="options().journalFicTags" (change)="set('journalFicTags', $any($event.target).checked)" />
-                    Add the fic's own AO3 tags
-                  </label>
-                  <p class="hint nested">Its fandoms, relationships, characters and additional tags.</p>
+                  <fieldset class="ao3-tags">
+                    <legend>The fic's own AO3 tags</legend>
+                    <label class="with-box">
+                      <input type="checkbox" name="journalFandoms" [checked]="options().journalFandoms" (change)="set('journalFandoms', $any($event.target).checked)" />
+                      Add fandoms as tags
+                    </label>
+                    <label class="with-box">
+                      <input type="checkbox" name="journalRelationships" [checked]="options().journalRelationships" (change)="set('journalRelationships', $any($event.target).checked)" />
+                      Add relationships as tags
+                    </label>
+                    <label class="with-box">
+                      <input type="checkbox" name="journalCharacters" [checked]="options().journalCharacters" (change)="set('journalCharacters', $any($event.target).checked)" />
+                      Add characters as tags
+                    </label>
+                    <label class="with-box">
+                      <input type="checkbox" name="journalAdditional" [checked]="options().journalAdditional" (change)="set('journalAdditional', $any($event.target).checked)" />
+                      Add remaining tags
+                    </label>
+                    <p class="hint nested">Freeforms - the additional tags.</p>
+                    <label class="with-box">
+                      <input type="checkbox" name="journalRating" [checked]="options().journalRating" (change)="set('journalRating', $any($event.target).checked)" />
+                      Add rating and category (Explicit, M/M etc) as tags
+                    </label>
+                  </fieldset>
                   <label class="with-box">
                     <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
                     Add your bookmark tags (if any)
@@ -238,11 +274,6 @@
                       </p>
                     }
                   }
-                  <p class="hint nested">
-                    A fic gets a journal entry only when it has something chosen here to put in it: a comment, or tags.
-                    Its fandoms (and the tag for a recommended bookmark, if ticked) are added to every entry that is made, and all of it goes on the
-                    same entry as the bookmark comment.
-                  </p>
                   <label class="row">
                     Who can see your journal entries
                     <select name="journalPrivacy" (change)="setPrivacy('journalPrivacy', $any($event.target).value)">
@@ -361,6 +392,9 @@
                 entry FicFairy wrote is updated in place rather than a new one added: its text and its whole tag list are
                 replaced, so a tag taken off the bookmark is taken off the entry too. Journal entries you wrote yourself are
                 never touched.</li>
+              <li class="which-get-entries">A fic gets a journal entry only when it has something chosen to put in it: a comment, or
+                tags. Fandoms and the tag for a recommended bookmark are added to every entry that is made, but never make one on
+                their own.</li>
               <li class="never-deleted">Nothing is ever deleted. Turning journal entries off later leaves the ones already written where they
                 are, and a fic left with nothing to put in its journal entry - its only comment deleted, say, with no tags
                 chosen - keeps its entry exactly as it was, comment included. Tags already on a book are never taken off.</li>

@@ -15,6 +15,9 @@ import {
   fandomsAmong,
   sameListName,
   typedTags,
+  FicTagKinds,
+  bookKinds,
+  journalKinds,
   worksToSync,
 } from './hardcover-sync';
 import { DummyData } from './dummy-data';
@@ -42,6 +45,14 @@ function savedOptions(): SyncOptions {
     if (old.tagExisting === false && old.keepBookTags === undefined && old.keepJournalTags === undefined)
       Object.assign(saved, { keepBookTags: true, keepJournalTags: true });
     delete old.tagExisting;
+    // saved with one box for all of a fic's AO3 tags: ticked meant fandoms, relationships, characters and additional tags
+    const older = saved as Partial<SyncOptions> & { ficTags?: boolean; journalFicTags?: boolean };
+    if (older.ficTags && older.bookFandoms === undefined)
+      Object.assign(saved, { bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true });
+    if (older.journalFicTags && older.journalRelationships === undefined)
+      Object.assign(saved, { journalFandoms: true, journalRelationships: true, journalCharacters: true, journalAdditional: true });
+    delete older.ficTags;
+    delete older.journalFicTags;
     const skipFandoms = Array.isArray(saved.skipFandoms) ? saved.skipFandoms.filter((f) => typeof f === 'string') : [];
     return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms, workIds: null };
   } catch {
@@ -113,20 +124,33 @@ export class HardcoverDialog {
       o.rate ? 'Rated from your bookmark rating tags.' : 'No rating is sent.',
     ];
     const custom = (on: boolean, text: string) => (on ? typedTags(text) : []);
+    // the AO3 tag kinds chosen, in words
+    const kindWords = (k: FicTagKinds) =>
+      [k.rating ? 'rating and category' : '', k.fandoms ? 'fandoms' : '', k.relationships ? 'relationships' : '', k.characters ? 'characters' : '', k.additional ? 'remaining tags' : '']
+        .filter(Boolean);
+    const theFics = (words: string[]) => (words.length ? `its AO3 ${words.join(', ')}` : '');
     if (o.journal) {
       const entryCustom = custom(o.useEntryTag, o.entryTag);
       const tagged = [
         ...entryCustom.map((t) => `"${t}"`),
-        o.journalFicTags ? "the fic's own AO3 tags" : '',
+        theFics(kindWords({ ...journalKinds(o), fandoms: false })),
         o.bookmarkTags ? 'your bookmark tags' : '',
       ].filter(Boolean);
-      const tagWords = [...tagged, o.journalRecTag && o.journalRecName.trim() ? `its fandoms and "${o.journalRecName.trim()}" for a recommended bookmark` : 'its fandoms'].join(', ');
+      const tagWords = [
+        ...tagged,
+        o.journalFandoms ? 'its fandoms' : '',
+        o.journalRecTag && o.journalRecName.trim() ? `"${o.journalRecName.trim()}" for a recommended bookmark` : '',
+      ]
+        .filter(Boolean)
+        .join(', ')
+        .replace(/, ([^,]*)$/, ' and $1');
+      const taggedWith = tagWords ? `, tagged with ${tagWords}` : '';
       const holding = o.journalComment ? ', holding your bookmark comment' : '';
       if (entryCustom.length) {
-        lines.push(`A journal entry for every fic${holding}, tagged with ${tagWords}, visible to ${seen(o.journalPrivacy)}.`);
+        lines.push(`A journal entry for every fic${holding}${taggedWith}, visible to ${seen(o.journalPrivacy)}.`);
       } else if (o.journalComment || tagged.length) {
         const any = [o.journalComment ? 'a bookmark comment' : '', ...tagged].filter(Boolean).join(' or ');
-        lines.push(`A journal entry for each fic with ${any} to add, tagged with ${tagWords}, visible to ${seen(o.journalPrivacy)}. Fics with none of that get no entry.`);
+        lines.push(`A journal entry for each fic with ${any} to add${taggedWith}, visible to ${seen(o.journalPrivacy)}. Fics with none of that get no entry.`);
       } else {
         lines.push('No journal entries - nothing is chosen to put in one.');
       }
@@ -134,7 +158,7 @@ export class HardcoverDialog {
       lines.push('No journal entries.');
     }
     const onBook = [
-      o.ficTags ? "the fic's own AO3 tags" : '',
+      theFics(kindWords(bookKinds(o))),
       o.bookBookmarkTags ? 'your bookmark tags' : '',
       ...custom(o.useBookTags, o.bookCustomTags).map((t) => `"${t}"`),
       o.bookRecTag && o.bookRecName.trim() ? `"${o.bookRecName.trim()}" for a recommended bookmark` : '',
