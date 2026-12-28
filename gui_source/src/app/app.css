@@ -805,3 +805,20 @@ app-progress-bar {
   color: var(--text-strong);
 }
 
+
+/* Sync with Hardcover: a sync symbol at the start of the button */
+.button.hardcover-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hardcover-sync .sync-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

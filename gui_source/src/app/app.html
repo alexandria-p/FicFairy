@@ -356,10 +356,18 @@
       settings, Advanced) - and wear the same colour as every other debug control, so nobody reaches for one by
       habit. with nothing in it, the disclosure is not shown at all
     -->
-    @if (debugTools()) {
+    @if (advancedOffered()) {
       <details class="advanced">
         <summary>Advanced options</summary>
         <div class="advanced-actions">
+          @if (hardcoverOffered()) {
+            <!-- never reaches AO3: the index already in the page, to Hardcover -->
+            <button type="button" class="button hardcover-sync" [disabled]="runsHeld()" [attr.title]="runsTitle()" (click)="openHardcover()">
+              <svg class="sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12A8 8 0 0 1 18.3 7.1M18.5 3v4.3h-4.3M5.5 21v-4.3h4.3" /></svg>
+              Sync with Hardcover
+            </button>
+          }
+          @if (debugTools()) {
           <button type="button" class="button debug" [disabled]="runsHeld()" [class.unavailable]="device.blocked()" [attr.aria-disabled]="device.blocked() ? 'true' : null" [attr.title]="device.blocked() ? device.title() : runsTitle()" (click)="openRun('sync')">
             [DEBUG] Download new bookmarks and update incomplete fics
           </button>
@@ -369,6 +377,7 @@
           <button type="button" class="button debug" [disabled]="runsHeld()" [class.unavailable]="device.blocked()" [attr.aria-disabled]="device.blocked() ? 'true' : null" [attr.title]="device.blocked() ? device.title() : runsTitle()" (click)="openRun('new')">
             [DEBUG] Just download newly added bookmarks
           </button>
+          }
         </div>
       </details>
     }
@@ -391,6 +400,10 @@
   @if (!(view() === 'bookmarks' && (data() || loading())) && view() !== 'collections') {
     <ng-container [ngTemplateOutlet]="runActions" />
   }
+}
+
+@if (hardcoverFor() !== undefined) {
+  <app-hardcover-dialog [workIds]="hardcoverFor() ?? null" (closed)="hardcoverFor.set(undefined)" />
 }
 
 @if (dialogAction(); as action) {

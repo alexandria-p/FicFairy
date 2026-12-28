@@ -1,3 +1,4 @@
+import { isSyncFile } from './hardcover-sync';
 import { hasWorkSkin, shownWork, withSavedSkin } from './skin-html';
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import {
@@ -1502,6 +1503,8 @@ export class Library {
       // here arrives flat - so a run record has to be recognised by shape and passed over,
       // or it is rendered as a bookmark on the strength of carrying an id
       if (isRunRecord(entry)) continue;
+      // a Hardcover sync file (`hardcover/<account>.json`) arrives flat too, and is no work
+      if (isSyncFile(entry)) continue;
 
       // checked before the works array, since a collection also holds a list of works
       if (isCollectionRecord(entry)) {

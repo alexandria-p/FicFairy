@@ -1,0 +1,217 @@
+import { TestBed } from '@angular/core/testing';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  BURST,
+  GRAPHQL_URL,
+  HARDCOVER_SCOPES,
+  HardcoverApi,
+  HardcoverBrowser,
+  HardcoverSession,
+  isHardcoverReturn,
+} from './hardcover';
+import { HelperConnection, readPageConfig } from './helper-connection';
+
+const CLIENT = '00000000-1111-2222-3333-444444444444';
+
+type Handler = (url: string, init: RequestInit) => Response | undefined;
+
+/** everything the session reaches outside itself, standing in */
+class FakeBrowser extends HardcoverBrowser {
+  url = 'http://localhost:4200/';
+  redirectedTo = '';
+  pending = '';
+  stored = new Map<string, unknown>();
+  calls: { url: string; init: RequestInit }[] = [];
+  handlers: Handler[] = [];
+  clock = 1_000_000;
+  waited = 0;
+
+  override fetch(url: string, init: RequestInit): Promise<Response> {
+    this.calls.push({ url, init });
+    for (const handler of this.handlers) {
+      const response = handler(url, init);
+      if (response) return Promise.resolve(response);
+    }
+    return Promise.resolve(new Response('{}', { status: 404 }));
+  }
+  override currentUrl(): string {
+    return this.url;
+  }
+  override redirect(url: string): void {
+    this.redirectedTo = url;
+  }
+  override replaceUrl(url: string): void {
+    this.url = new URL(url, this.url).toString();
+  }
+  override random(length: number): Uint8Array {
+    return new Uint8Array(length).fill(7);
+  }
+  override async sha256(): Promise<ArrayBuffer> {
+    return new Uint8Array(32).fill(1).buffer;
+  }
+  override async wait(ms: number): Promise<void> {
+    this.waited += ms;
+    this.clock += ms;
+  }
+  override now(): number {
+    return this.clock;
+  }
+  override async exclusive<T>(work: () => Promise<T>): Promise<T> {
+    return work();
+  }
+  override getPending(): string {
+    return this.pending;
+  }
+  override setPending(value: string): void {
+    this.pending = value;
+  }
+  override clearPending(): void {
+    this.pending = '';
+  }
+  override async load<T>(key: string): Promise<T | null> {
+    return (this.stored.get(key) as T) ?? null;
+  }
+  override async save(key: string, value: unknown): Promise<void> {
+    this.stored.set(key, value);
+  }
+  override async remove(key: string): Promise<void> {
+    this.stored.delete(key);
+  }
+}
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+
+const form = (init: RequestInit) => new URLSearchParams(String(init.body));
+
+describe('Hardcover sign-in', () => {
+  let browser: FakeBrowser;
+  let session: HardcoverSession;
+
+  beforeEach(() => {
+    browser = new FakeBrowser();
+    TestBed.configureTestingModule({ providers: [{ provide: HardcoverBrowser, useValue: browser }] });
+    TestBed.inject(HelperConnection).settings.set(readPageConfig({ hardcoverClientId: CLIENT }));
+    session = TestBed.inject(HardcoverSession);
+  });
+
+  it('is not offered by a page built with no client id', () => {
+    TestBed.inject(HelperConnection).settings.set(readPageConfig({}));
+    expect(session.configured()).toBe(false);
+  });
+
+  it('sends the reader to Hardcover with PKCE, the scopes and this page as the way back', async () => {
+    await session.signIn();
+    const url = new URL(browser.redirectedTo);
+    expect(url.origin + url.pathname).toBe('https://hardcover.app/oauth2/authorize');
+    expect(url.searchParams.get('client_id')).toBe(CLIENT);
+    expect(url.searchParams.get('redirect_uri')).toBe('http://localhost:4200/');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(url.searchParams.get('scope')).toBe(HARDCOVER_SCOPES.join(' '));
+    expect(url.searchParams.get('scope')).not.toContain('write:reviews');
+    expect(JSON.parse(browser.pending).redirectUri).toBe('http://localhost:4200/');
+  });
+
+  async function comeBack(params: Record<string, string>): Promise<void> {
+    await session.signIn();
+    const state = JSON.parse(browser.pending).state;
+    browser.url = `http://localhost:4200/?${new URLSearchParams({ state, ...params })}`;
+    await session.restore();
+  }
+
+  it('finishes signing in coming back from Hardcover, and checks the account may sync', async () => {
+    browser.handlers.push((url) =>
+      url.endsWith('/oauth2/token') ? json({ access_token: 'a1', refresh_token: 'r1', expires_in: 3600 }) : undefined,
+    );
+    browser.handlers.push((url) =>
+      url === GRAPHQL_URL ? json({ data: { me: [{ id: 7, username: 'reader', pro: true, librarian_roles: [] }] } }) : undefined,
+    );
+    await comeBack({ code: 'c1', iss: 'https://api.hardcover.app' });
+    expect(session.status()).toBe('signed-in');
+    expect(session.account()).toMatchObject({ id: 7, username: 'reader', allowed: true });
+    expect(browser.url).toBe('http://localhost:4200/');
+    const exchange = form(browser.calls.find((c) => c.url.endsWith('/oauth2/token'))!.init);
+    expect(exchange.get('code_verifier')).toBeTruthy();
+    expect(exchange.get('client_id')).toBe(CLIENT);
+    expect((browser.stored.get('hardcover-session') as { refreshToken: string }).refreshToken).toBe('r1');
+  });
+
+  it('refuses a code that did not come from Hardcover, or from this tab', async () => {
+    await comeBack({ code: 'c1', iss: 'https://elsewhere.example' });
+    expect(session.status()).toBe('signed-out');
+    expect(browser.calls).toHaveLength(0);
+    expect(isHardcoverReturn('http://localhost:4200/?iss=https%3A%2F%2Fapi.hardcover.app')).toBe(true);
+  });
+
+  it('lets only a supporter or a librarian sync', async () => {
+    const answering = (me: object) => ({ query: async () => ({ me: [me] }) }) as unknown as HardcoverApi;
+    expect((await session.checkAccount(answering({ id: 1, username: 'x', pro: false, librarian_roles: [] }))).allowed).toBe(false);
+    expect((await session.checkAccount(answering({ id: 1, username: 'x', pro: true, librarian_roles: [] }))).allowed).toBe(true);
+    expect((await session.checkAccount(answering({ id: 1, username: 'x', pro: false, librarian_roles: ['Librarian'] }))).allowed).toBe(true);
+  });
+
+  it('keeps the new refresh token Hardcover hands back on every refresh, never spending one twice', async () => {
+    browser.stored.set('hardcover-session', { refreshToken: 'r1', account: null });
+    let n = 1;
+    browser.handlers.push((url, init) => {
+      if (!url.endsWith('/oauth2/token')) return undefined;
+      expect(form(init).get('refresh_token')).toBe(`r${n}`);
+      n++;
+      return json({ access_token: `a${n}`, refresh_token: `r${n}`, expires_in: 60 });
+    });
+    expect(await session.token()).toBe('a2');
+    browser.clock += 120_000;
+    expect(await session.token()).toBe('a3');
+    expect((browser.stored.get('hardcover-session') as { refreshToken: string }).refreshToken).toBe('r3');
+  });
+
+  it('signs out when Hardcover ends the sign-in', async () => {
+    browser.stored.set('hardcover-session', { refreshToken: 'gone', account: null });
+    browser.handlers.push((url) => (url.endsWith('/oauth2/token') ? json({ error: 'invalid_grant' }, 400) : undefined));
+    await expect(session.token()).rejects.toThrow('sign in again');
+    expect(browser.stored.has('hardcover-session')).toBe(false);
+    expect(session.status()).toBe('signed-out');
+  });
+});
+
+describe('the Hardcover API', () => {
+  const tokens = { token: async () => 'a', forgetAccessToken: () => {} };
+
+  it('paces requests to Hardcover\u2019s burst and per-minute limits, counting every field', async () => {
+    const browser = new FakeBrowser();
+    browser.handlers.push(() => json({ data: {} }));
+    const api = new HardcoverApi(tokens, browser);
+    for (let i = 0; i < BURST; i++) await api.query('query { a }');
+    expect(browser.waited).toBe(0);
+    await api.query('mutation { m0: a m1: b }', {}, 2);
+    // two more fields at 60 a minute is two seconds' wait
+    expect(browser.waited).toBeGreaterThanOrEqual(2000);
+  });
+
+  it('never sends a request holding more fields than the burst', async () => {
+    const api = new HardcoverApi(tokens, new FakeBrowser());
+    await expect(api.query('mutation {}', {}, BURST + 1)).rejects.toThrow('at most');
+  });
+
+  it('waits out a 429 as long as Hardcover asks, then asks again', async () => {
+    const browser = new FakeBrowser();
+    let first = true;
+    browser.handlers.push(() => {
+      if (first) {
+        first = false;
+        return json({}, 429, { 'retry-after': '7' });
+      }
+      return json({ data: { ok: true } }, 200, { 'x-ratelimit-daily-remaining': '4321' });
+    });
+    const api = new HardcoverApi(tokens, browser);
+    expect(await api.query<{ ok: boolean }>('query { ok }')).toEqual({ ok: true });
+    expect(browser.waited).toBeGreaterThanOrEqual(7000);
+    expect(api.dailyRemaining).toBe(4321);
+  });
+
+  it('says what Hardcover refused', async () => {
+    const browser = new FakeBrowser();
+    browser.handlers.push(() => json({ errors: [{ message: 'field not found' }] }));
+    await expect(new HardcoverApi(tokens, browser).query('query { x }')).rejects.toThrow('field not found');
+  });
+});

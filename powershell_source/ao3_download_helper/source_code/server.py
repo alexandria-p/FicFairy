@@ -374,6 +374,9 @@ LIST_ACTIONS = (ACTION_WORKS, ACTION_IMPORT)
 # the two collection runs. On their own they write only the collections' files; asked to
 # (`collectionWorks`) they index every work they meet as well, and download those
 COLLECTION_ACTIONS = (ACTION_COLLECTIONS, ACTION_COLLECTION)
+# a record the page writes into runs/ for something it did itself - a Hardcover sync. never a
+# floor, never retried: the helper ran nothing for it
+PAGE_RECORD_ACTIONS = ('hardcover',)
 
 # The runs whose overwrite choice is the caller's to make. Refetching a copy nothing says is
 # out of date is the answer to a damaged file, and it costs a request per format per work -
@@ -1972,6 +1975,7 @@ def retryable_among(records: list[dict], active: set[str]) -> list[dict]:
     found = []
     for index, record in enumerate(records):
         if not isinstance(record, dict): continue
+        if record.get('action') in PAGE_RECORD_ACTIONS: continue
         if record.get('status') == runs.STATUS_RUNNING and record.get('id') in active: continue
         warnings = []
         if record.get('resumedBy'): warnings.append(strings.RESUME_ALREADY_RESUMED)

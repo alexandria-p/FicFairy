@@ -247,6 +247,13 @@ def test_a_run_still_going_is_not_retried():
     assert server.retryable_among([record], {'r'}) == []
 
 
+def test_a_hardcover_sync_the_page_recorded_is_never_offered_for_retrying():
+    sync = {'id': 'h', 'action': 'hardcover', 'status': 'partial', 'started': '2026-12-28T00:00:00+00:00'}
+    scan = {'id': 'q', 'action': 'quick', 'status': 'stopped', 'started': '2026-12-27T00:00:00+00:00'}
+    assert [run['id'] for run in server.retryable_among([sync, scan], set())] == ['q']
+    assert not server.covered_the_whole_listing({**sync, 'status': 'success'})
+
+
 def test_only_a_run_that_settled_its_works_can_go_straight_to_its_downloads():
     assert server.retry_problem(a_record(), server.RETRY_DOWNLOADS, set()) == \
         strings.RETRY_NO_DOWNLOADS

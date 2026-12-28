@@ -105,6 +105,9 @@ jobs:
           # unset leaves the app with no feedback tab. it is not the hosted helper
           FEEDBACK_URL: ${{ vars.FEEDBACK_URL }}
           TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+          # Sync with Hardcover's client id - public in the page, kept out of the repository;
+          # unset leaves the app with no sync
+          HARDCOVER_CLIENT_ID: ${{ secrets.HARDCOVER_CLIENT_ID }}
         run: |
           uv run --no-sync python package_app.py --settings mac-settings.ini \
             --version "$APP_VERSION" --repo "$GITHUB_REPOSITORY"

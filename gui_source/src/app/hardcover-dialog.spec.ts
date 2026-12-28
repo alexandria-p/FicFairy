@@ -1,0 +1,149 @@
+import { TestBed } from '@angular/core/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HardcoverAccount, HardcoverSession } from './hardcover';
+import { HardcoverDialog } from './hardcover-dialog';
+
+const ACCOUNT: HardcoverAccount = { id: 7, username: 'reader', allowed: true, checkedAt: 0 };
+
+/** signed in already, and the account check answering at once - nothing reaches Hardcover */
+async function open(workIds: string[] | null = null) {
+  const session = TestBed.inject(HardcoverSession);
+  session.status.set('signed-in');
+  session.account.set(ACCOUNT);
+  session.checkAccount = async () => ACCOUNT;
+  const fixture = TestBed.createComponent(HardcoverDialog);
+  fixture.componentRef.setInput('workIds', workIds);
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+  const el = fixture.nativeElement as HTMLElement;
+  const box = (name: string) => el.querySelector<HTMLInputElement>(`input[name=${name}]`)!;
+  const radio = (value: string) => el.querySelector<HTMLInputElement>(`input[name=scope][value=${value}]`);
+  /** Next until the window is on that page */
+  const goTo = async (page: number) => {
+    for (let i = 1; i < page; i++) {
+      el.querySelector<HTMLButtonElement>('footer button.next')!.click();
+      fixture.detectChanges();
+    }
+    await fixture.whenStable();
+  };
+  return { fixture, el, box, radio, goTo };
+}
+
+describe('the Sync with Hardcover window', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('remembers the list ticks in this browser, and a list name through being unticked', async () => {
+    let w = await open();
+    await w.goTo(4);
+    const name = w.el.querySelector<HTMLInputElement>('input[name=mainList]')!;
+    name.value = 'Fic shelf';
+    name.dispatchEvent(new Event('change'));
+    w.box('useMainList').click();
+    w.box('useRecList').click();
+    w.fixture.destroy();
+
+    w = await open();
+    await w.goTo(4);
+    expect(w.box('useMainList').checked).toBe(false);
+    expect(w.box('useRecList').checked).toBe(false);
+    w.box('useMainList').click();
+    w.fixture.detectChanges();
+    expect(w.el.querySelector<HTMLInputElement>('input[name=mainList]')!.value).toBe('Fic shelf');
+  });
+
+  it('reads a choice saved before the lists had ticks of their own', async () => {
+    localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ mainList: '', recList: 'Recs' }));
+    const w = await open();
+    await w.goTo(4);
+    expect(w.box('useMainList').checked).toBe(false);
+    expect(w.box('useRecList').checked).toBe(true);
+    expect(w.el.querySelector<HTMLInputElement>('input[name=recList]')!.value).toBe('Recs');
+  });
+
+  it('opened on ticked works, picks Sync selected fics and holds the other two', async () => {
+    const w = await open(['1', '2', '3']);
+    const selected = w.radio('selected')!;
+    expect(selected.checked).toBe(true);
+    expect(selected.parentElement!.textContent).toContain('Sync selected fics (3)');
+    for (const value of ['all', 'recs']) {
+      expect(w.radio(value)!.disabled).toBe(true);
+      expect(w.radio(value)!.checked).toBe(false);
+      expect(w.radio(value)!.parentElement!.classList).toContain('held-choice');
+    }
+  });
+
+  it('explains how the sync works in a section folded away, naming the order picked', async () => {
+    localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ createOrder: 'oldest' }));
+    const w = await open();
+    expect(w.el.querySelector('details.how-it-works')).toBeNull();
+    await w.goTo(5);
+    const how = w.el.querySelector<HTMLDetailsElement>('details.how-it-works')!;
+    expect(how.open).toBe(false);
+    expect(how.querySelector('summary')!.textContent).toContain('Advanced - tell me more about how this sync works');
+    expect(how.textContent).toContain('oldest bookmarks first');
+    expect(how.textContent).toContain('50 new books');
+    expect(how.textContent).toContain('updated in place');
+  });
+
+  it('asks a page at a time - which fics, library entries, journal entries, lists - then reviews the choices before Start', async () => {
+    const w = await open();
+    const step = () => w.el.querySelector('.page-count')!.textContent!;
+    const legends = () => [...w.el.querySelectorAll('form legend')].map((l) => l.textContent!.trim());
+    const next = () => {
+      w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
+      w.fixture.detectChanges();
+    };
+    expect(step()).toContain('Step 1 of 5');
+    expect(legends()).toEqual(['Which fics', 'Fics not on Hardcover', 'Which to create first']);
+    await w.goTo(2);
+    expect(legends()).toEqual(['Library entries']);
+    expect(w.el.textContent).toContain('Each fic goes into your Hardcover library as Read.');
+    expect(w.box('rate').checked).toBe(true);
+    expect(w.box('notesComment').checked).toBe(false);
+    expect(w.el.querySelector('select[name=entryPrivacy]')).not.toBeNull();
+    expect(w.el.querySelector('input[name=journal]')).toBeNull();
+    next();
+    expect(legends()).toEqual(['Journal entries']);
+    expect(w.box('journalComment').checked).toBe(true);
+    expect(w.box('emptyJournal').checked).toBe(false);
+    const journalPrivacy = w.el.querySelector<HTMLSelectElement>('select[name=journalPrivacy]')!;
+    expect(journalPrivacy.value).toBe('3');
+    journalPrivacy.value = '2';
+    journalPrivacy.dispatchEvent(new Event('change'));
+    w.fixture.detectChanges();
+    expect(w.el.textContent).toContain('can then be seen by others');
+    // the journal's own choices show only while a journal entry is asked for
+    w.box('journal').click();
+    w.fixture.detectChanges();
+    for (const name of ['journalComment', 'bookmarkTags', 'useEntryTag', 'emptyJournal'])
+      expect(w.el.querySelector(`input[name=${name}]`)).toBeNull();
+    expect(w.el.textContent).toContain('only marked as read');
+    w.box('journal').click();
+    w.fixture.detectChanges();
+    next();
+    expect(legends()).toEqual(['Lists']);
+    expect(w.el.querySelector('select[name=listPrivacy]')).not.toBeNull();
+    next();
+    expect(step()).toContain('Step 5 of 5');
+    const review = w.el.querySelector('.review')!.textContent!;
+    expect(review).toContain('Sync all');
+    expect(review).toContain('A journal entry for each fic with your bookmark comment to add, tagged with its fandoms and rec, visible to your followers.');
+    expect(review).toContain('Private notes are left as they are.');
+    expect(review).toContain(
+      'Lists: every fic added to "Fanfiction" list on Hardcover, any recs added to "Fanfiction recs" list on Hardcover. ' +
+        'If a new list needs to be made, it will only be visible to you.',
+    );
+    expect([...w.el.querySelectorAll('footer button')].map((b) => b.textContent!.trim())).toEqual(['Back', 'Start sync']);
+    w.el.querySelector<HTMLButtonElement>('footer button')!.click();
+    w.fixture.detectChanges();
+    expect(step()).toContain('Step 4 of 5');
+  });
+
+  it('offers no Sync selected fics for the whole index', async () => {
+    const w = await open();
+    expect(w.radio('selected')).toBeNull();
+    expect(w.radio('all')!.disabled).toBe(false);
+  });
+});

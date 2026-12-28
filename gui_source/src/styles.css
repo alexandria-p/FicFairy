@@ -168,3 +168,15 @@ code {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* the Works tab's Hardcover marks - kept here, the works list's own stylesheet being at its size
+   budget: a synced work's link to its page on Hardcover, right of its origin icon, and the note
+   on the last sync */
+a.origin-icon.hardcover-icon {
+  margin: 0 0 0 6px;
+  color: var(--accent);
+}
+
+p.meta-line.hardcover-note {
+  color: var(--warn-text);
+}

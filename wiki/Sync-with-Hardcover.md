@@ -1,0 +1,49 @@
+**Sync with Hardcover** puts the fics in your FicFairy index on your [Hardcover](https://hardcover.app) profile: each one marked as read, rated from your bookmark tags if you like, with your bookmark comment as a private note, and added to a list.
+
+It is under **Advanced options** on the Works tab. It needs a Hardcover **supporter** or **librarian** account, because only those can add a book to Hardcover by its title - and most fics have to be added.
+
+## The window
+
+The window asks five pages: **which fics** (and whether to add missing ones to Hardcover's database), **library entries** (rating, private notes, privacy), **journal entries**, **lists**, and a **review** of your choices before **Start sync**. The review page also has *Advanced - tell me more about how this sync works*, folded away: the order fics are synced in, the 50-a-day limit, and what syncing again changes.
+
+## Signing in
+
+The first time, the window asks you to **Sign in with Hardcover**. You go to Hardcover, say yes, and come back to FicFairy. Your sign-in stays in this browser until you sign out (in the same window). FicFairy never sees your Hardcover login.
+
+## What it does for each fic
+
+- **Finds the fic on Hardcover** by its title and author. If it is not there, it **adds it to Hardcover's database**, filed as **Fan Fiction** in the same way Hardcover's own fan fiction is, with its summary as the description, then its fandoms in brackets - for example *(Heated Rivalry, Hockey RPF fanfiction)*.
+- **Adds it to your profile** as *Read*, at the privacy you choose (only you, to begin with).
+- **Rates it**, if you tick *Rate from bookmark tags*: a bookmark tag like `4`, `4.5`, `4 stars` or `⭐⭐⭐⭐`. Two tags that disagree give no rating, and the sync says so.
+- **Puts your bookmark comment in its private notes**, only if you tick *Add the bookmark comment to the library entry's private notes* (off to begin with). This replaces any notes already there.
+- **Writes a reading journal entry**, if you tick *Yes, create a journal entry for each fic* (on to begin with). It is tagged with each fandom, and `rec` for a rec. The choices under it:
+  - *Add the bookmark comment to the journal entry* (on) - your comment as its text. The summary is never put in: it already went up with the fic's book.
+  - *Copy each fic's bookmark tags onto its journal entry* - your own AO3 bookmark tags, each fic its own (rating tags left out).
+  - *Add the same tag to every journal entry* - one tag of your choosing (`fic` unless you change it) on all of them, so you can find everything the sync logged.
+  - *Make a journal entry even for a fic with no comment or tags* (off) - otherwise a fic gets a journal entry only when it has a comment to add, or bookmark tags to copy other than a rating or `rec`.
+  - *Who can see your journal entries* - only you to begin with, or your followers, or everyone. Your comment and the entry's tags are seen by whoever can see the entry.
+- Journal entries already written are never taken away, whatever you choose later.
+- **Adds it to your lists**: *Fanfiction* for every fic, *Fanfiction recs* for your recs, and a list per fandom if you ask. A list you already have with that name is used as it is.
+
+## Which fics
+
+The whole index or only your recs - or just the works you tick, with **Sync with Hardcover** on the selection bar or a work's ⋯ menu, which opens the window on **Sync selected fics**. Your choices (the list ticks and names among them) are remembered in this browser. Only works with an index entry are synced; series, external works and files with no index are left out.
+
+## 50 new fic pages a day
+
+Hardcover lets an account add **50 new books a day**. The sync counts what your account has added in the last 24 hours and never asks for more than is left. Fics past the limit are listed as waiting, and the Works tab says so - sync again the next day and it carries on. Fics already on Hardcover are synced whatever the count. You can choose which fics are added first: recs, then rated, then newest (the default), or newest or oldest bookmarks first.
+
+## Syncing again
+
+Syncing again only changes what changed in your bookmarks since the last sync. A fic whose bookmark has not changed is passed over without asking Hardcover anything. Anything you edited on Hardcover yourself is kept, unless that part of your bookmark changed since. A fic is only ever taken off your recs list, and only when the sync put it there and it is no longer a rec.
+
+FicFairy keeps track of what it has synced in `hardcover/<your Hardcover account number>.json` in your library. A synced fic has a sync icon beside its date on the Works tab; it links to the fic on Hardcover.
+
+## Good to know
+
+- The sync runs **in this page**: keep the tab open until it finishes. It can't run while a run is going, and runs wait for it.
+- It is not offered in guest mode, and is held while debug mode shows dummy data.
+
+**History.** Every sync is listed in the History tab, like a run: which Hardcover account, what it was set to do, how many fics it looked at and requests it sent, and folded lists of the fics added to your profile, updated, and newly added to Hardcover's database. **Download issues** lists what it could not sync, what is waiting for the daily limit, rating-tag conflicts and fic pages not filed as Fan Fiction. A sync has no Retry - start it again from its window; it only sends what changed. A sync whose page was closed mid-way shows as interrupted after ten minutes.
+
+The tab has to stay open while a sync runs - there is no background sync.

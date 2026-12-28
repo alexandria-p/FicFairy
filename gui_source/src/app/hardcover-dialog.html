@@ -1,0 +1,347 @@
+<div class="backdrop" (click)="close()"></div>
+
+<section class="dialog" role="dialog" aria-modal="true" aria-labelledby="hardcover-title">
+  <header>
+    <h2 id="hardcover-title">
+      <svg class="sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12A8 8 0 0 1 18.3 7.1M18.5 3v4.3h-4.3M5.5 21v-4.3h4.3" /></svg>
+      {{ title() }}
+    </h2>
+    <button type="button" class="close" aria-label="Close" [disabled]="stage() === 'running'" (click)="close()">&times;</button>
+  </header>
+
+  <div class="body">
+    @if (session.error()) {
+      <p class="problem" role="alert">{{ session.error() }}</p>
+    }
+    @if (problem()) {
+      <p class="problem" role="alert">{{ problem() }}</p>
+    }
+
+    @switch (session.status()) {
+      @case ('signing-in') {
+        <p class="status">Finishing signing in to Hardcover...</p>
+      }
+      @case ('signed-out') {
+        <p>
+          Adds the fics in your FicFairy index to your Hardcover library: each marked as read, with a star
+          rating from your bookmark's rating tags, and your bookmark comment and tags in a reading
+          journal entry if you like. Nothing is fetched from AO3.
+        </p>
+        <p class="hint">Sync with Hardcover needs a Hardcover supporter or librarian account.</p>
+        <button type="button" class="button primary sign-in" (click)="signIn()">Sign in with Hardcover</button>
+      }
+      @default {
+        @if (session.account(); as account) {
+          <p class="account">
+            Signed in to Hardcover as <strong>{{ account.username || 'your account' }}</strong>
+            <button type="button" class="linklike" [disabled]="stage() === 'running'" (click)="signOut()">Sign out</button>
+          </p>
+          @if (!account.allowed && !checking()) {
+            <div class="not-allowed" role="note">
+              <p>Sync with Hardcover needs a Hardcover supporter or librarian account.</p>
+              <p><a [href]="membershipUrl" target="_blank" rel="noopener">Become a Hardcover supporter</a></p>
+            </div>
+          }
+        } @else if (checking()) {
+          <p class="status">Checking your Hardcover account...</p>
+        }
+
+        @if (session.account()?.allowed && stage() === 'options') {
+          <p class="page-count">Step {{ page() }} of {{ pages }}: {{ pageTitles[page() - 1] }}</p>
+          <form class="options" (submit)="$event.preventDefault(); next()">
+            @switch (page()) {
+              @case (1) {
+            <fieldset>
+              <legend>Which fics</legend>
+              <!-- opened on ticked works, the two others are shown held: the window is for those works -->
+              <label [class.held-choice]="!!workIds()">
+                <input type="radio" name="scope" value="all" [disabled]="!!workIds()" [checked]="!workIds() && options().scope === 'all'" (change)="set('scope', 'all')" />
+                Sync all
+              </label>
+              <label [class.held-choice]="!!workIds()">
+                <input type="radio" name="scope" value="recs" [disabled]="!!workIds()" [checked]="!workIds() && options().scope === 'recs'" (change)="set('scope', 'recs')" />
+                Sync only recs
+              </label>
+              @if (workIds()) {
+                <label><input type="radio" name="scope" value="selected" checked /> Sync selected fics ({{ ticked() }})</label>
+              }
+            </fieldset>
+            <fieldset>
+              <legend>Fics not on Hardcover</legend>
+              <label class="with-box">
+                <input type="checkbox" name="create" [checked]="options().create" (change)="set('create', $any($event.target).checked)" />
+                Add missing fics to Hardcover's database
+              </label>
+              <p class="hint nested">
+                Hardcover allows {{ dailyLimit }} new books a day per account. The sync never asks for more: past that,
+                it carries on with the fics already on Hardcover, and says how many are left for tomorrow.
+              </p>
+              @if (asksOrder()) {
+                <fieldset class="order">
+                  <legend>Which to create first</legend>
+                  <label><input type="radio" name="createOrder" value="recs-rated-newest" [checked]="options().createOrder === 'recs-rated-newest'" (change)="setOrder('recs-rated-newest')" /> Recs, then rated, then newest bookmarks</label>
+                  <label><input type="radio" name="createOrder" value="newest" [checked]="options().createOrder === 'newest'" (change)="setOrder('newest')" /> Newest bookmarks</label>
+                  <label><input type="radio" name="createOrder" value="oldest" [checked]="options().createOrder === 'oldest'" (change)="setOrder('oldest')" /> Oldest bookmarks</label>
+                </fieldset>
+              }
+            </fieldset>
+              }
+              @case (2) {
+            <fieldset>
+              <legend>Library entries</legend>
+              <p class="hint">Each fic goes into your Hardcover library as <strong>Read</strong>.</p>
+              <label class="with-box">
+                <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
+                Rate from bookmark tags
+              </label>
+              <p class="hint nested">
+                A tag like <code>4</code>, <code>4.5</code>, <code>4 star</code>, <code>4 stars</code> or <code>⭐️⭐️⭐️⭐️</code> sets the
+                fic's star rating in your library.
+              </p>
+              <label class="with-box">
+                <input type="checkbox" name="notesComment" [checked]="options().notesComment" (change)="set('notesComment', $any($event.target).checked)" />
+                Add the bookmark comment to the library entry's private notes
+              </label>
+              <p class="hint nested">Only you can see private notes. Notes you already wrote there are replaced.</p>
+              <label class="row">
+                Who can see your library entries
+                <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">
+                  @for (choice of privacy; track choice.id) {
+                    <option [value]="choice.id" [selected]="options().entryPrivacy === choice.id">{{ choice.label }}</option>
+                  }
+                </select>
+              </label>
+            </fieldset>
+              }
+              @case (3) {
+            <fieldset>
+              <legend>Journal entries</legend>
+              <p class="hint">Choose whether to create a reading journal entry for each fic in this sync too.</p>
+              <label class="with-box">
+                <input type="checkbox" name="journal" [checked]="options().journal" (change)="set('journal', $any($event.target).checked)" />
+                Yes, create a journal entry for each fic
+              </label>
+              @if (!options().journal) {
+                <p class="hint nested">Each fic is only marked as read in your library.</p>
+              }
+              @if (options().journal) {
+                <div class="nested">
+                  <label class="with-box">
+                    <input type="checkbox" name="journalComment" [checked]="options().journalComment" (change)="set('journalComment', $any($event.target).checked)" />
+                    Add the bookmark comment to the journal entry
+                  </label>
+                  <label class="with-box">
+                    <input type="checkbox" name="bookmarkTags" [checked]="options().bookmarkTags" (change)="set('bookmarkTags', $any($event.target).checked)" />
+                    Copy each fic's bookmark tags onto its journal entry
+                  </label>
+                  <p class="hint nested">Your own tags from the AO3 bookmark, like <code>comfort read</code>, each fic its own. Rating tags are left out.</p>
+                  <label class="with-box">
+                    <input type="checkbox" name="useEntryTag" [checked]="options().useEntryTag" (change)="set('useEntryTag', $any($event.target).checked)" />
+                    Add the same tag to every journal entry
+                  </label>
+                  <p class="hint nested">One tag on all of them, so you can find every fic this sync logged.</p>
+                  @if (options().useEntryTag) {
+                    <input class="text nested" type="text" name="entryTag" aria-label="Tag for every journal entry" [value]="options().entryTag" (change)="set('entryTag', $any($event.target).value.trim() || 'fic')" />
+                  }
+                  <label class="with-box">
+                    <input type="checkbox" name="emptyJournal" [checked]="options().emptyJournal" (change)="set('emptyJournal', $any($event.target).checked)" />
+                    Make a journal entry even for a fic with no comment or tags
+                  </label>
+                  <p class="hint nested">
+                    Otherwise a fic gets a journal entry only when it has a comment to add, or bookmark tags to copy
+                    other than a rating or <code>rec</code>. Fandoms, <code>rec</code> and the same-on-every-entry tag
+                    are still added to every entry that is made.
+                  </p>
+                  <label class="row">
+                    Who can see your journal entries
+                    <select name="journalPrivacy" (change)="setPrivacy('journalPrivacy', $any($event.target).value)">
+                      @for (choice of privacy; track choice.id) {
+                        <option [value]="choice.id" [selected]="options().journalPrivacy === choice.id">{{ choice.label }}</option>
+                      }
+                    </select>
+                  </label>
+                  @if (options().journalPrivacy !== 3) {
+                    <p class="hint nested">Your bookmark comment and the tags on each entry can then be seen by others on Hardcover.</p>
+                  }
+                </div>
+              }
+            </fieldset>
+              }
+              @case (4) {
+            <fieldset>
+              <legend>Lists</legend>
+              <label class="with-box">
+                <input type="checkbox" name="useMainList" [checked]="options().useMainList" (change)="set('useMainList', $any($event.target).checked)" />
+                Add synced fics to a list on Hardcover?
+              </label>
+              @if (options().useMainList) {
+                <input class="text nested" type="text" name="mainList" aria-label="List name" [value]="options().mainList" (change)="set('mainList', $any($event.target).value.trim() || 'Fanfiction')" />
+              }
+              <label class="with-box">
+                <input type="checkbox" name="useRecList" [checked]="options().useRecList" (change)="set('useRecList', $any($event.target).checked)" />
+                Add recs from the sync to a list on Hardcover?
+                <span class="info" tabindex="0" role="img" aria-label="Recs are the bookmarks you've marked as recommended on AO3"
+                  title="Recs are the bookmarks you've marked as recommended on AO3">i</span>
+              </label>
+              @if (options().useRecList) {
+                <input class="text nested" type="text" name="recList" aria-label="Rec list name" [value]="options().recList" (change)="set('recList', $any($event.target).value.trim() || 'Fanfiction recs')" />
+              }
+              <label class="with-box">
+                <input type="checkbox" name="fandomLists" [checked]="options().fandomLists" (change)="set('fandomLists', $any($event.target).checked)" />
+                Make a list for each fandom
+              </label>
+              <label class="row">
+                Who can see new lists
+                <select name="listPrivacy" (change)="setPrivacy('listPrivacy', $any($event.target).value)">
+                  @for (choice of privacy; track choice.id) {
+                    <option [value]="choice.id" [selected]="options().listPrivacy === choice.id">{{ choice.label }}</option>
+                  }
+                </select>
+              </label>
+              <p class="hint">A list that already exists on your profile is used as it is.</p>
+            </fieldset>
+              }
+              @default {
+            <section class="review" aria-label="Your choices">
+              <h3>Your choices</h3>
+              <ul>
+                @for (line of review(); track line) {
+                  <li>{{ line }}</li>
+                }
+              </ul>
+            </section>
+              }
+            }
+          </form>
+          @if (page() === pages) {
+          <details class="how-it-works">
+            <summary>Advanced - tell me more about how this sync works</summary>
+            <h3>The order fics are synced in</h3>
+            <ol>
+              <li>Every fic is looked for on Hardcover first, by its title and author.</li>
+              <li>Fics that are not there are added to Hardcover's database, in the order picked under <em>Which to create first</em>:
+                {{ orderWords() }}.</li>
+              <li>Then each fic is added to your library (or brought up to date), in that same order: marked as read, rated, its
+                journal entry if you asked for one, and its lists.</li>
+            </ol>
+            <p>A sync that is stopped part-way keeps everything done so far, and the next sync carries on from there.</p>
+
+            <h3>The 50 new books a day</h3>
+            <p>
+              Hardcover lets an account add {{ dailyLimit }} new books to its database a day. Before adding any, the sync counts
+              the books your account has added in the last 24 hours (on Hardcover, and in FicFairy's own record) and never asks
+              for more than are left. Fics already in Hardcover's database don't count - they are synced however many there are.
+              Fics past the limit are listed as waiting, and the Works tab says so until they are added. Sync again the next day
+              to carry on.
+            </p>
+
+            <h3>Syncing again</h3>
+            <ul>
+              <li>FicFairy remembers what it sent for each fic. A fic whose bookmark hasn't changed since is passed over without
+                asking Hardcover anything.</li>
+              <li>When a bookmark has changed - a new comment, a rating tag, a rec added or taken off - only what changed is
+                sent. Your existing library entry is updated, and the journal entry FicFairy wrote is updated in place rather
+                than a new one added. Turning journal entries off later leaves the ones already written where they are.</li>
+              <li>Anything you change on Hardcover yourself is kept, unless that part of the bookmark changes in FicFairy
+                afterwards.</li>
+              <li>A fic is never marked read a second time, and is only ever taken off your recs list - and only if this sync put
+                it there and it is no longer a rec. It is never taken off any other list.</li>
+              <li>Lists you already have are used as they are; their privacy is never changed.</li>
+            </ul>
+
+            <h3>Where it is kept</h3>
+            <p>
+              What has been synced is recorded in <code>hardcover/&lt;your Hardcover account number&gt;.json</code> in your
+              library - nothing is written into your index. The options above are remembered in this browser.
+            </p>
+          </details>
+          }
+        }
+
+        @if (stage() !== 'options') {
+          @if (stage() === 'running') {
+            <app-progress-bar [percent]="progress().percent" [caption]="progress().caption" />
+          }
+          @if (result(); as r) {
+            <ul class="summary">
+              <li>
+                {{ r.made }} {{ r.made === 1 ? 'fic' : 'fics' }} added to your Hardcover library as read. {{ r.updated }} updated, {{ r.unchanged }} unchanged.
+              </li>
+              @if (r.booksMade) {
+                <li>
+                  {{ r.booksMade }} {{ r.booksMade === 1 ? 'fic was' : 'fics were' }} newly added to Hardcover's database by
+                  FicFairy.
+                </li>
+              }
+              @if (r.waiting.length) {
+                <li class="waiting">
+                  @if (r.limitReached) {
+                    Daily limit reached: {{ r.waiting.length }} more could not be added to Hardcover's database (Hardcover
+                    allows {{ dailyLimit }} new books a day). Sync again tomorrow to add the rest.
+                  } @else {
+                    {{ r.waiting.length }} fics are not on Hardcover.
+                  }
+                </li>
+              }
+              @if (r.failures.length) {
+                <li class="failed">
+                  {{ r.failures.length }} could not be synced:
+                  <ul>
+                    @for (f of r.failures.slice(0, 5); track f.id) {
+                      <li>{{ f.title }} - {{ f.error }}</li>
+                    }
+                  </ul>
+                </li>
+              }
+              @if (r.notFiled?.length) {
+                <li class="failed">{{ r.notFiled!.length }} new fic {{ r.notFiled!.length === 1 ? 'page did' : 'pages did' }} not end up in Hardcover's Fan Fiction category - set it by hand on Hardcover.</li>
+              }
+              @if (r.ratingConflicts.length) {
+                <li>{{ r.ratingConflicts.length }} had more than one rating tag, so no rating was sent.</li>
+              }
+            </ul>
+          }
+          <ol class="log" aria-label="What the sync did">
+            @for (line of lines(); track $index) {
+              <li>{{ line }}</li>
+            }
+          </ol>
+        }
+      }
+    }
+  </div>
+
+  <footer>
+    @switch (stage()) {
+      @case ('options') {
+        @if (session.account()?.allowed) {
+          @if (runGoing()) {
+            <span class="held">Cannot be started while an active run is in progress</span>
+          } @else if (dummy()) {
+            <span class="held">Held while debug mode shows dummy data</span>
+          } @else {
+            <span class="covered">{{ covered() }} {{ covered() === 1 ? 'fic' : 'fics' }}</span>
+          }
+        }
+        @if (session.account()?.allowed && page() > 1) {
+          <button type="button" class="button" (click)="back()">Back</button>
+        } @else {
+          <button type="button" class="button" (click)="close()">Cancel</button>
+        }
+        @if (session.account()?.allowed) {
+          @if (page() < pages) {
+            <button type="button" class="button primary next" (click)="next()">Next</button>
+          } @else {
+            <button type="button" class="button primary" [disabled]="!canStart()" (click)="start()">Start sync</button>
+          }
+        }
+      }
+      @case ('running') {
+        <button type="button" class="button" (click)="stop()">Stop</button>
+      }
+      @default {
+        <button type="button" class="button primary" (click)="close()">Close</button>
+      }
+    }
+  </footer>
+</section>

@@ -5,6 +5,7 @@
 - [[Runs]]
 - [[Your library]]
 - [[Work skins]]
+- [[Sync with Hardcover]]
 - [[History and resuming]]
 - [[Logs]]
 - [[Troubleshooting]]

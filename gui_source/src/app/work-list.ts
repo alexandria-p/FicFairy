@@ -1,4 +1,8 @@
-import { HIDE_WARNING_KEY } from './preferences';
+import { HIDE_WARNING_KEY, shownTime } from './preferences';
+import { HardcoverSession } from './hardcover';
+import { HardcoverState } from './hardcover-state';
+import { DummyData } from './dummy-data';
+import { WorkSync, bookUrl, lastSynced } from './hardcover-sync';
 import { VisitLog } from './visit-log';
 import { LOOSE_PREFIX } from './unindexed-works';
 import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
@@ -124,6 +128,16 @@ export class WorkList {
   protected readonly missingIndex = signal(false);
   /** works with a work skin saved - AO3's, or one you uploaded */
   protected readonly withSkin = signal(false);
+  /**
+   * Finished or not, as AO3 last said (a work: every chapter out; a series: marked complete).
+   * A row with no index entry cannot say, so either choice leaves it out.
+   */
+  protected readonly completeFilter = signal<'' | 'complete' | 'incomplete'>('');
+  /** word count bounds, both inclusive; '' for no bound. A row with no count is left out by either */
+  protected readonly wordsFrom = signal('');
+  protected readonly wordsTo = signal('');
+  /** synced with Hardcover from this browser's account, or not - only offered while the sync is */
+  protected readonly syncedFilter = signal<'' | 'synced' | 'unsynced'>('');
   /** hidden works are left out unless this is ticked - and then shown, marked as hidden */
   protected readonly showHidden = signal(false);
   /** tags a work must carry, every one of them, and tags it must not carry - as on ao3 */
@@ -171,6 +185,10 @@ export class WorkList {
         this.recommended() ||
         this.missingIndex() ||
         this.withSkin() ||
+        this.completeFilter() ||
+        wordBound(this.wordsFrom()) !== null ||
+        wordBound(this.wordsTo()) !== null ||
+        (this.hardcoverOffered() && this.syncedFilter()) ||
         this.includeTags().length ||
         this.excludeTags().length
       ),
@@ -207,6 +225,10 @@ export class WorkList {
     const recommended = this.recommended();
     const missingIndex = this.missingIndex();
     const withSkin = this.withSkin();
+    const complete = this.completeFilter();
+    const wordsFrom = wordBound(this.wordsFrom());
+    const wordsTo = wordBound(this.wordsTo());
+    const synced = this.hardcoverOffered() ? this.syncedFilter() : '';
 
     return this.visibleWorks().filter((work) => {
       if (missingIndex && !work.unindexed && !work.placeholder) return false;
@@ -221,6 +243,17 @@ export class WorkList {
       if (withNotes && !(work.bookmark_notes ?? '').trim()) return false;
       if (recommended && !work.bookmark_rec) return false;
       if (withSkin && !this.hasSkin(work)) return false;
+      if (complete) {
+        if (work.unindexed || work.placeholder) return false;
+        if (isEntryComplete(work) !== (complete === 'complete')) return false;
+      }
+      if (wordsFrom !== null || wordsTo !== null) {
+        const words = typeof work.words === 'number' ? work.words : null;
+        if (words === null) return false;
+        if (wordsFrom !== null && words < wordsFrom) return false;
+        if (wordsTo !== null && words > wordsTo) return false;
+      }
+      if (synced && !!this.syncedOf(work) !== (synced === 'synced')) return false;
       if (!matchesTags(work, include, exclude)) return false;
       if (title && !(work.title ?? '').toLowerCase().includes(title)) return false;
       if (author && !(work.authors ?? []).some((name) =>
@@ -589,6 +622,79 @@ export class WorkList {
   }
   /** a run reads and writes the index: marking by hand waits until it has ended */
   protected readonly runGoing = computed(() => this.jobs.activeRuns().length > 0);
+
+  // region Sync with Hardcover
+
+  private readonly hardcoverSession = inject(HardcoverSession);
+  private readonly hardcover = inject(HardcoverState);
+  /** only a copy built with FicFairy's Hardcover app, and never for a guest */
+  protected readonly hardcoverOffered = computed(() => this.hardcoverSession.configured() && !this.guest());
+  private readonly dummyData = inject(DummyData);
+  /**
+   * a sync or a run is going - neither starts beside the other - or debug mode's dummy data is
+   * on screen: a sync reaches Hardcover for real, and would put made-up fics on a real profile
+   */
+  protected readonly hardcoverHeld = computed(() => this.runGoing() || this.hardcover.busy() || this.dummyData.active());
+  protected readonly hardcoverHeldTitle = computed(() =>
+    this.runGoing()
+      ? 'Unavailable while a run is already in progress'
+      : this.hardcover.busy()
+        ? 'A sync with Hardcover is already going'
+        : this.dummyData.active()
+          ? 'Held while debug mode shows dummy data - turn it off in User settings'
+          : '',
+  );
+  /** the Works tab's note on the last sync, while it left fics waiting for a fic page */
+  protected readonly hardcoverNote = computed(() => (this.countBookmarks() && this.hardcoverOffered() ? this.hardcover.waitingNote() : ''));
+
+  /** an indexed work with a number: the only thing that has a Hardcover fic page to sync */
+  protected canSync(work: Bookmark): boolean {
+    return !!work.id && isWorkEntry(work) && !work.placeholder && !work.unindexed && !work.error;
+  }
+
+  protected syncedOf(work: Bookmark): WorkSync | undefined {
+    return this.canSync(work) ? this.hardcover.synced().get(work.id!) : undefined;
+  }
+
+  protected syncedTitle(work: Bookmark): string {
+    const synced = this.syncedOf(work);
+    const at = lastSynced(synced);
+    const said = at ? `Synced with Hardcover on ${shownTime(at)}` : 'Synced with Hardcover';
+    // a brand-new book's page address may not be known yet: the next sync fetches it
+    return synced?.slug ? `${said} - open its book page` : `${said} - its book page is not known yet, so this opens Hardcover (syncing again finds it)`;
+  }
+
+  protected hardcoverLink(work: Bookmark): string {
+    const synced = this.syncedOf(work);
+    return synced ? bookUrl(synced) : '';
+  }
+
+  protected readonly tickedToSync = computed(() =>
+    this.selectedShown().filter((work) => this.canSync(work)).map((work) => work.id!),
+  );
+  protected readonly syncTickedLabel = computed(() => {
+    const n = this.tickedToSync().length;
+    return `Sync ${n} ${n === 1 ? 'work' : 'works'} with Hardcover`;
+  });
+  protected readonly syncTickedNote = computed(() =>
+    this.selectedShown().length > this.tickedToSync().length
+      ? 'Only indexed works are synced - series, external works and files with no index entry are left out'
+      : '',
+  );
+
+  protected syncTicked(): void {
+    if (this.hardcoverHeld() || !this.tickedToSync().length) return;
+    this.visit.note(`Sync with Hardcover asked for ${this.tickedToSync().length} ticked work(s)`);
+    this.jobs.hardcoverAsked.set(this.tickedToSync());
+  }
+
+  protected syncNow(work: Bookmark): void {
+    if (this.hardcoverHeld() || !this.canSync(work)) return;
+    this.menuFor.set(null);
+    this.jobs.hardcoverAsked.set([work.id!]);
+  }
+
+  // endregion
   protected readonly markProblem = signal('');
 
   /** whether an entry can be marked by hand: anything with an index file of its own */
@@ -1035,6 +1141,10 @@ export class WorkList {
     this.missingIndex.set(false);
     this.withSkin.set(false);
     this.recommended.set(false);
+    this.completeFilter.set('');
+    this.wordsFrom.set('');
+    this.wordsTo.set('');
+    this.syncedFilter.set('');
     this.includeTags.set([]);
     this.excludeTags.set([]);
     this.sortBy.set(DEFAULT_SORT);
@@ -1273,4 +1383,10 @@ function countOf(items: { works: string[]; externals: string[] }): string {
 /** '1 work', '3 works' */
 function worksCount(n: number): string {
   return `${n.toLocaleString()} ${n === 1 ? 'work' : 'works'}`;
+}
+
+/** a typed word count bound, commas and spaces allowed; null for none or for nonsense */
+export function wordBound(text: string): number | null {
+  const digits = text.replace(/[\s,._']/g, '');
+  return /^\d+$/.test(digits) ? Number(digits) : null;
 }

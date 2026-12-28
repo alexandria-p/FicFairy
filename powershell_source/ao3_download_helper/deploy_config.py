@@ -64,7 +64,7 @@ from urllib.parse import urlparse
 
 from cryptography.hazmat.primitives import serialization
 
-from build_artifacts import feedback_config
+from build_artifacts import feedback_config, hardcover_config
 from source_code import naming, strings
 from source_code.settings_file import LEFT_OUT as NEVER_WRITTEN, strip_setting
 
@@ -385,6 +385,8 @@ def page_config(settings_text: str, environ: dict, version: str = '', repository
     try:
         # the feedback form's address and bot-check key, from the variables - public, both
         feedback = feedback_config(deploy_variables(environ))
+        # Sync with Hardcover's client id - public, but kept out of the repository
+        hardcover = hardcover_config(environ)
     except ValueError as e:
         raise DeployError(str(e)) from e
     return {
@@ -395,6 +397,7 @@ def page_config(settings_text: str, environ: dict, version: str = '', repository
         'version': version,
         'releasesRepo': repository,
         **feedback,
+        **hardcover,
     }
 
 
@@ -446,7 +449,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"requirePasscode={config['requirePasscode']}, "
                   f"publicKey={'set' if config['publicKey'] else 'none'}, "
                   f"version={config['version'] or 'none'}, "
-                  f"feedback={config['feedbackUrl'] or 'none'}")
+                  f"feedback={config['feedbackUrl'] or 'none'}, "
+                  f"hardcover={'set' if config['hardcoverClientId'] else 'none'}")
     except DeployError as e:
         print(f'error: {e}', file=sys.stderr)
         return 1

@@ -1,0 +1,491 @@
+/**
+ * Signing in to Hardcover, and talking to its API - straight from the page.
+ *
+ * **OAuth with PKCE, as the Dropbox sign-in is** (`dropbox.ts`): FicFairy is registered with
+ * Hardcover as a single page app (a public client). Its client id is public -
+ * it is in every sign-in address - and reaches the page from `app-config.json`
+ * (`hardcoverClientId`), written by the build; a page built with none offers no sync.
+ *
+ * Hardcover's token endpoint and API both answer CORS, so the page signs in, refreshes and calls
+ * the API itself - the helper is never involved, and nothing about Hardcover reaches it.
+ *
+ * Tokens: the access token is kept in memory only; the refresh token in IndexedDB. **Hardcover
+ * rotates the refresh token on every use and treats a reused one as stolen**, revoking the whole
+ * chain - so every refresh runs under a Web Lock and reads the stored token again inside it, so
+ * two tabs never spend the same one.
+ */
+
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { base64url } from './dropbox';
+import { deleteValue, getValue, putValue } from './folder-store';
+import { HelperConnection } from './helper-connection';
+import { VisitLog } from './visit-log';
+
+export const HARDCOVER_ISSUER = 'https://api.hardcover.app';
+const AUTHORIZE_URL = 'https://hardcover.app/oauth2/authorize';
+const TOKEN_URL = 'https://api.hardcover.app/oauth2/token';
+const REVOKE_URL = 'https://api.hardcover.app/oauth2/revoke';
+export const GRAPHQL_URL = 'https://api.hardcover.app/v1/graphql';
+/** where a membership is bought, for the window that says the sync needs one */
+export const MEMBERSHIP_URL = 'https://hardcover.app/supporter';
+export const HARDCOVER_SITE = 'https://hardcover.app';
+
+/** the least the sync needs - see claude_handover's notes for why each */
+export const HARDCOVER_SCOPES = [
+  'read:me',
+  'read:catalog',
+  'read:catalog:search',
+  'read:library',
+  'read:lists',
+  'read:journal',
+  'write:library',
+  'write:lists',
+  'write:catalog:append',
+  'write:catalog:edit',
+];
+
+const SESSION_KEY = 'hardcover-session';
+const PENDING_KEY = 'ao3.hardcoverPending';
+const LOCK_NAME = 'ficfairy-hardcover-refresh';
+const EXPIRY_MARGIN_MS = 60_000;
+
+export type HardcoverStatus = 'unconfigured' | 'signed-out' | 'signing-in' | 'signed-in';
+
+export interface HardcoverAccount {
+  id: number;
+  username: string;
+  /** a supporter (`pro`) or a librarian: the only accounts the sync is for */
+  allowed: boolean;
+  /** when it was last checked, ms */
+  checkedAt: number;
+}
+
+interface StoredSession {
+  refreshToken: string;
+  account: HardcoverAccount | null;
+}
+
+interface Pending {
+  verifier: string;
+  state: string;
+  redirectUri: string;
+}
+
+interface Tokens {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+}
+
+/** A failed Hardcover call, with what Hardcover said when it said anything. */
+export class HardcoverError extends Error {
+  constructor(
+    message: string,
+    readonly status = 0,
+    /** on a 429, how many seconds Hardcover asked us to wait */
+    readonly retryAfter: number | null = null,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The browser APIs this needs, behind a seam, as `DropboxBrowser` is: a test must never really
+ * redirect the page, reach Hardcover or wait.
+ */
+@Injectable({ providedIn: 'root' })
+export class HardcoverBrowser {
+  fetch(url: string, init: RequestInit): Promise<Response> {
+    return fetch(url, init);
+  }
+
+  currentUrl(): string {
+    return location.href;
+  }
+
+  redirect(url: string): void {
+    location.assign(url);
+  }
+
+  replaceUrl(url: string): void {
+    history.replaceState(history.state, '', url);
+  }
+
+  random(length: number): Uint8Array {
+    return crypto.getRandomValues(new Uint8Array(length));
+  }
+
+  sha256(text: string): Promise<ArrayBuffer> {
+    return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  }
+
+  wait(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  now(): number {
+    return Date.now();
+  }
+
+  /** one tab at a time; where the browser has no Web Locks, as it comes */
+  async exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+    if (!locks) return work();
+    return locks.request(LOCK_NAME, work) as Promise<T>;
+  }
+
+  getPending(): string {
+    try {
+      return sessionStorage.getItem(PENDING_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  setPending(value: string): void {
+    try {
+      sessionStorage.setItem(PENDING_KEY, value);
+    } catch {
+      // a private window - the sign-in fails on the way back and says so
+    }
+  }
+
+  clearPending(): void {
+    try {
+      sessionStorage.removeItem(PENDING_KEY);
+    } catch {
+      // nothing to clean up
+    }
+  }
+
+  load<T>(key: string): Promise<T | null> {
+    return getValue<T>(key);
+  }
+
+  save(key: string, value: unknown): Promise<void> {
+    return putValue(key, value);
+  }
+
+  remove(key: string): Promise<void> {
+    return deleteValue(key);
+  }
+}
+
+/** whether this load is the way back from Hardcover's sign-in: it alone sends `iss` */
+export function isHardcoverReturn(url: string): boolean {
+  try {
+    return new URL(url).searchParams.get('iss') === HARDCOVER_ISSUER;
+  } catch {
+    return false;
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class HardcoverSession {
+  private readonly browser = inject(HardcoverBrowser);
+  private readonly connection = inject(HelperConnection);
+  private readonly visit = inject(VisitLog);
+
+  /** the client id this copy was built with; none, and the sync is not offered */
+  readonly clientId = computed(() => this.connection.settings().hardcoverClientId);
+  readonly status = signal<HardcoverStatus>('signed-out');
+  readonly account = signal<HardcoverAccount | null>(null);
+  readonly error = signal('');
+  readonly configured = computed(() => !!this.clientId());
+
+  private accessToken = '';
+  private expiresAt = 0;
+  private refreshing: Promise<string> | null = null;
+
+  /** Called at startup: finishes a sign-in coming back from Hardcover, or picks up the last one. */
+  async restore(): Promise<void> {
+    if (!this.configured()) return;
+    if (this.browser.getPending() && isHardcoverReturn(this.browser.currentUrl())) {
+      await this.completeSignIn();
+      return;
+    }
+    const session = await this.browser.load<StoredSession>(SESSION_KEY);
+    if (!session?.refreshToken) return;
+    this.account.set(session.account);
+    this.status.set('signed-in');
+  }
+
+  /** Leave for Hardcover to sign in. The page comes back to `restore`. */
+  async signIn(): Promise<void> {
+    if (!this.configured()) return;
+    this.error.set('');
+    const verifier = base64url(this.browser.random(64));
+    const state = base64url(this.browser.random(16));
+    // the page's own address with no query: it has to be a registered redirect uri exactly
+    const here = new URL(this.browser.currentUrl());
+    const redirectUri = here.origin + here.pathname;
+    this.browser.setPending(JSON.stringify({ verifier, state, redirectUri } satisfies Pending));
+    const url = new URL(AUTHORIZE_URL);
+    url.search = new URLSearchParams({
+      client_id: this.clientId(),
+      response_type: 'code',
+      redirect_uri: redirectUri,
+      scope: HARDCOVER_SCOPES.join(' '),
+      state,
+      code_challenge: base64url(new Uint8Array(await this.browser.sha256(verifier))),
+      code_challenge_method: 'S256',
+    }).toString();
+    this.visit.note('Hardcover: left to sign in');
+    this.browser.redirect(url.toString());
+  }
+
+  /** Forget the session here, and ask Hardcover to revoke it (which revokes both tokens). */
+  async signOut(): Promise<void> {
+    const session = await this.browser.load<StoredSession>(SESSION_KEY);
+    if (session?.refreshToken) {
+      try {
+        await this.browser.fetch(REVOKE_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token: session.refreshToken, client_id: this.clientId() }),
+        });
+      } catch {
+        // a courtesy - the session is forgotten here either way
+      }
+    }
+    await this.browser.remove(SESSION_KEY);
+    this.accessToken = '';
+    this.expiresAt = 0;
+    this.account.set(null);
+    this.status.set('signed-out');
+    this.visit.note('Hardcover: signed out');
+  }
+
+  /** an access token good for at least a minute, refreshing (once, across tabs) when it is not */
+  async token(): Promise<string> {
+    if (this.accessToken && this.browser.now() < this.expiresAt - EXPIRY_MARGIN_MS) return this.accessToken;
+    this.refreshing ??= this.refresh().finally(() => (this.refreshing = null));
+    return this.refreshing;
+  }
+
+  /** the token in hand has been refused: the next call refreshes */
+  forgetAccessToken(): void {
+    this.accessToken = '';
+    this.expiresAt = 0;
+  }
+
+  /**
+   * Ask Hardcover who is signed in and whether they may sync: a supporter, or any librarian.
+   * Checked after sign-in and at the start of every sync - a membership can end.
+   */
+  async checkAccount(api: HardcoverApi): Promise<HardcoverAccount> {
+    type Me = { id: number; username: string; pro: boolean; librarian_roles: unknown };
+    const data = await api.query<{ me: Me[] | Me }>(
+      'query { me { id username pro librarian_roles } }',
+    );
+    const me = Array.isArray(data.me) ? data.me[0] : data.me;
+    if (!me) throw new HardcoverError('Hardcover did not say who is signed in.');
+    const roles = Array.isArray(me.librarian_roles) ? me.librarian_roles : [];
+    const account: HardcoverAccount = {
+      id: me.id,
+      username: String(me.username ?? ''),
+      allowed: me.pro === true || roles.length > 0,
+      checkedAt: this.browser.now(),
+    };
+    this.account.set(account);
+    const session = await this.browser.load<StoredSession>(SESSION_KEY);
+    if (session?.refreshToken) await this.browser.save(SESSION_KEY, { ...session, account });
+    return account;
+  }
+
+  private async refresh(): Promise<string> {
+    return this.browser.exclusive(async () => {
+      // another tab may have refreshed while this one waited: its token is the one to spend
+      const session = await this.browser.load<StoredSession>(SESSION_KEY);
+      if (!session?.refreshToken) {
+        await this.endedByHardcover();
+        throw new HardcoverError('You are not signed in to Hardcover.', 401);
+      }
+      const response = await this.browser.fetch(TOKEN_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: session.refreshToken,
+          client_id: this.clientId(),
+        }),
+      });
+      if (response.status === 400 || response.status === 401) {
+        await this.endedByHardcover();
+        throw new HardcoverError('Hardcover ended the sign-in. Please sign in again.', 401);
+      }
+      if (!response.ok) throw new HardcoverError(`Hardcover would not refresh the sign-in (${response.status}).`, response.status);
+      const tokens = (await response.json()) as Tokens;
+      // saved before anything else: the old one is spent the moment Hardcover answered
+      if (tokens.refresh_token) await this.browser.save(SESSION_KEY, { ...session, refreshToken: tokens.refresh_token });
+      this.keep(tokens);
+      return this.accessToken;
+    });
+  }
+
+  private async endedByHardcover(): Promise<void> {
+    await this.browser.remove(SESSION_KEY);
+    this.forgetAccessToken();
+    this.account.set(null);
+    this.status.set('signed-out');
+  }
+
+  private keep(tokens: Tokens): void {
+    this.accessToken = tokens.access_token;
+    this.expiresAt = this.browser.now() + (tokens.expires_in ?? 3600) * 1000;
+  }
+
+  private async completeSignIn(): Promise<void> {
+    const pending = this.readPending();
+    this.browser.clearPending();
+    const url = new URL(this.browser.currentUrl());
+    const params = url.searchParams;
+    const code = params.get('code') ?? '';
+    const state = params.get('state') ?? '';
+    const issuer = params.get('iss') ?? '';
+    const denied = params.get('error') ?? '';
+    const description = params.get('error_description') ?? '';
+    for (const name of ['code', 'state', 'iss', 'error', 'error_description']) params.delete(name);
+    this.browser.replaceUrl(url.pathname + (params.toString() ? `?${params}` : '') + url.hash);
+
+    if (denied) {
+      this.error.set(
+        denied === 'access_denied'
+          ? 'Hardcover sign-in was cancelled.'
+          : `Hardcover would not sign you in: ${description || denied}`,
+      );
+      return;
+    }
+    if (!pending || !code) return;
+    // the two checks that make the code one to trust: this tab's own sign-in, from Hardcover
+    if (state !== pending.state || issuer !== HARDCOVER_ISSUER) {
+      this.error.set('That Hardcover sign-in did not come from this page. Please try again.');
+      return;
+    }
+    this.status.set('signing-in');
+    try {
+      const response = await this.browser.fetch(TOKEN_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          code_verifier: pending.verifier,
+          redirect_uri: pending.redirectUri,
+          client_id: this.clientId(),
+        }),
+      });
+      if (!response.ok) throw new HardcoverError(`Hardcover answered ${response.status}.`, response.status);
+      const tokens = (await response.json()) as Tokens;
+      if (!tokens.refresh_token) throw new HardcoverError('Hardcover sent no refresh token.');
+      await this.browser.save(SESSION_KEY, { refreshToken: tokens.refresh_token, account: null } satisfies StoredSession);
+      this.keep(tokens);
+      this.status.set('signed-in');
+      this.visit.note('Hardcover: signed in');
+      await this.checkAccount(new HardcoverApi(this, this.browser));
+    } catch (error) {
+      await this.browser.remove(SESSION_KEY);
+      this.forgetAccessToken();
+      this.account.set(null);
+      this.status.set('signed-out');
+      this.error.set(`Could not finish signing in to Hardcover. ${error instanceof Error ? error.message : ''}`.trim());
+    }
+  }
+
+  private readPending(): Pending | null {
+    try {
+      const pending = JSON.parse(this.browser.getPending()) as Pending;
+      return pending?.verifier && pending?.state ? pending : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** Hardcover's documented limits for a free account - the stricter, so they hold for anyone */
+export const BURST = 10;
+export const PER_MINUTE = 60;
+
+/**
+ * Hardcover's GraphQL API, paced to its limits.
+ *
+ * Hardcover counts every top-level field of a request against the limits (aliases included),
+ * and refuses a request holding more than the burst. So every call says how many fields it holds
+ * (`cost`), and waits for that many from a bucket of `BURST` refilling at `PER_MINUTE` - never a
+ * 429 to recover from in the ordinary way. A 429 is still waited out (`Retry-After`), and a 401
+ * refreshes the token once.
+ */
+export class HardcoverApi {
+  private tokens = BURST;
+  private filledAt: number;
+  /** what Hardcover said is left of today's requests, when it said */
+  dailyRemaining: number | null = null;
+  /** how many requests this sync has sent */
+  sent = 0;
+
+  constructor(
+    private readonly session: Pick<HardcoverSession, 'token' | 'forgetAccessToken'>,
+    private readonly browser: Pick<HardcoverBrowser, 'fetch' | 'wait' | 'now'>,
+    private readonly stopped: () => boolean = () => false,
+  ) {
+    this.filledAt = browser.now();
+  }
+
+  async query<T>(query: string, variables: Record<string, unknown> = {}, cost = 1): Promise<T> {
+    if (cost > BURST) throw new HardcoverError(`A request may hold at most ${BURST} fields.`);
+    for (let attempt = 0; ; attempt++) {
+      await this.take(cost);
+      if (this.stopped()) throw new HardcoverStopped();
+      const token = await this.session.token();
+      const response = await this.browser.fetch(GRAPHQL_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ query, variables }),
+      });
+      this.sent++;
+      const daily = Number(response.headers.get('x-ratelimit-daily-remaining'));
+      if (response.headers.has('x-ratelimit-daily-remaining') && Number.isFinite(daily)) this.dailyRemaining = daily;
+      if (response.status === 401 && attempt === 0) {
+        this.session.forgetAccessToken();
+        continue;
+      }
+      if (response.status === 429 && attempt < 5) {
+        const after = Number(response.headers.get('retry-after'));
+        await this.browser.wait((Number.isFinite(after) && after > 0 ? after : 30) * 1000);
+        this.tokens = 0;
+        this.filledAt = this.browser.now();
+        continue;
+      }
+      if (!response.ok) {
+        throw new HardcoverError(`Hardcover answered ${response.status}.`, response.status);
+      }
+      const body = (await response.json()) as { data?: T; errors?: { message?: string }[] };
+      if (body.errors?.length) {
+        throw new HardcoverError(body.errors.map((e) => e.message ?? 'an error').join('; '));
+      }
+      return body.data as T;
+    }
+  }
+
+  private async take(cost: number): Promise<void> {
+    for (;;) {
+      const now = this.browser.now();
+      this.tokens = Math.min(BURST, this.tokens + ((now - this.filledAt) / 60_000) * PER_MINUTE);
+      this.filledAt = now;
+      if (this.tokens >= cost) {
+        this.tokens -= cost;
+        return;
+      }
+      if (this.stopped()) throw new HardcoverStopped();
+      const wait = Math.ceil(((cost - this.tokens) / PER_MINUTE) * 60_000);
+      await this.browser.wait(Math.min(wait, 1000));
+    }
+  }
+}
+
+/** the sync was stopped: not an error, and never reported as one */
+export class HardcoverStopped extends Error {
+  constructor() {
+    super('Stopped.');
+  }
+}

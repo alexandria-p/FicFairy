@@ -1,4 +1,7 @@
 import { ReadingSkins } from './reading-skins';
+import { HardcoverDialog } from './hardcover-dialog';
+import { HardcoverSession, isHardcoverReturn } from './hardcover';
+import { HardcoverState } from './hardcover-state';
 import { ProgressBar } from './progress-bar';
 import { UnindexedWorks } from './unindexed-works';
 import { NamePattern, namePatternText } from './naming';
@@ -62,7 +65,7 @@ export type View = 'bookmarks' | 'collections' | 'history' | 'faq' | 'bug' | 'se
 @Component({
   selector: 'app-root',
   imports: [ProgressBar, DebugTab, DecimalPipe, NgTemplateOutlet, BrowserNotice, DownloadDialog, Faq, FolderWarning, History, WorkList,
-    CollectionsView, Feedback, PasscodeGate, SetupOverlay, UserSettings, ImportDialog],
+    CollectionsView, Feedback, PasscodeGate, SetupOverlay, UserSettings, ImportDialog, HardcoverDialog],
   styleUrl: './app.css',
   templateUrl: './app.html',
   // a tab coming back into view is when a run elsewhere is most likely to have finished
@@ -77,6 +80,16 @@ export class App {
   protected readonly jobs = inject(Jobs);
   private readonly storage = inject(StorageChoice);
   private readonly dropbox = inject(DropboxSession);
+  protected readonly hardcover = inject(HardcoverSession);
+  protected readonly hardcoverState = inject(HardcoverState);
+  /**
+   * The Sync with Hardcover window: undefined when closed, null for the whole index, or the works
+   * ticked on the Works tab
+   */
+  protected readonly hardcoverFor = signal<string[] | null | undefined>(undefined);
+  /** only a copy built with FicFairy's Hardcover app, and never for a guest - the library is made up */
+  protected readonly hardcoverOffered = computed(() => this.hardcover.configured() && !this.guest.active());
+  protected readonly advancedOffered = computed(() => this.debugTools() || this.hardcoverOffered());
   private readonly helper = inject(HelperConnection);
   /** the hosted copy, on GitHub Pages: its helper is not on this computer */
   protected readonly hosted = !this.helper.isLocal();
@@ -629,6 +642,31 @@ export class App {
         void this.jobs.refreshActiveRuns();
       });
     });
+    // finishes a sign-in if this load is the way back from Hardcover - and opens its window
+    // again, where the sign-in was started from
+    const fromHardcover = isHardcoverReturn(location.href);
+    void this.hardcover.restore().then(() => {
+      if (fromHardcover && this.hardcoverOffered()) this.hardcoverFor.set(null);
+    });
+    // which works are synced, for the Works tab: the library's sync file for the account signed
+    // in, read again whenever another library is read or another account signs in
+    effect(() => {
+      const store = this.library.store();
+      this.library.lastRead();
+      this.hardcover.account()?.id;
+      if (!this.hardcoverOffered()) return;
+      untracked(() => void this.hardcoverState.load(store));
+    });
+    // 'Sync with Hardcover' from a listing - ticked works, or one work's menu
+    effect(() => {
+      const works = this.jobs.hardcoverAsked();
+      if (!works?.length) return;
+      untracked(() => {
+        this.jobs.hardcoverAsked.set(null);
+        if (this.activeRun() || this.dialogAction() || this.hardcoverState.busy()) return;
+        this.hardcoverFor.set(works);
+      });
+    });
     // finishes a sign-in if this load is the way back from dropbox.com
     void this.dropbox.restore();
     // show whichever library is chosen, and show it again whenever that changes. signing in
@@ -847,13 +885,30 @@ export class App {
    */
   protected readonly runsHeld = computed(
     // a guest's runs are pretend ones, on the dummy library - those may go
-    () => !!this.activeRun() || this.libraryPreparing() || (this.dummyData.active() && !this.guest.active()),
+    // a sync with Hardcover is never beside a run
+    () =>
+      !!this.activeRun() ||
+      this.hardcoverState.busy() ||
+      this.libraryPreparing() ||
+      (this.dummyData.active() && !this.guest.active()),
   );
   protected readonly dummyTitle = 'Runs are held while debug mode shows dummy data - turn it off in User settings';
   /** why the run buttons are held, when it is not simply a run going */
   protected readonly runsTitle = computed(() =>
-    this.libraryPreparing() ? this.preparingTitle : this.dummyData.active() && !this.guest.active() ? this.dummyTitle : null,
+    this.libraryPreparing()
+      ? this.preparingTitle
+      : this.hardcoverState.busy()
+        ? 'Wait until the sync with Hardcover has finished'
+        : this.dummyData.active() && !this.guest.active()
+          ? this.dummyTitle
+          : null,
   );
+
+  protected openHardcover(): void {
+    if (this.runsHeld() || !this.hardcoverOffered()) return;
+    this.visit.note('Sync with Hardcover opened, from Advanced options');
+    this.hardcoverFor.set(null);
+  }
   /**
    * The folder and Dropbox sign-in controls: locked while a run is going, and while dummy data
    * stands in for the library - a folder picked or a sign-out then would change nothing shown.

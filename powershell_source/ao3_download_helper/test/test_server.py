@@ -654,10 +654,27 @@ def a_job() -> server.Job:
     return server.Job(server.ACTION_BOOKMARKS, ['JSON'], 'Someone')
 
 
+def answer_when_asked(job, answer: dict) -> None:
+    """Reply to the next question the job asks, as it is asked.
+
+    Not on a timer: a reply that lands before `ask` starts waiting is cleared by it, and the
+    test then waits out the whole timeout - which a slow CI machine did, three runs in four.
+    """
+
+    emit = job.emit
+
+    def emitting(event):
+        emit(event)
+        if event.get('type') == 'question' and job.emit is emitting:
+            job.emit = emit
+            job.reply(answer)
+
+    job.emit = emitting
+
+
 def test_a_question_gets_the_answer_that_comes_back():
     job = a_job()
-    threading.Timer(
-        0.05, lambda: job.reply({'choice': server.QUICK_SINCE_INDEX, 'date': ''})).start()
+    answer_when_asked(job, {'choice': server.QUICK_SINCE_INDEX, 'date': ''})
 
     answer = job.ask(QUESTION, DEFAULT)
 
@@ -716,7 +733,7 @@ def test_once_a_per_work_question_goes_unanswered_the_rest_are_not_waited_on(mon
 
 def test_ticking_always_means_nothing_to_a_question_asked_once():
     job = a_job()
-    threading.Timer(0.05, lambda: job.reply({'choice': 'newest', 'always': True})).start()
+    answer_when_asked(job, {'choice': 'newest', 'always': True})
     job.ask(QUESTION, DEFAULT)
 
     assert job.always_answers == {}

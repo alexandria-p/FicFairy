@@ -10,7 +10,6 @@ always use.
 """
 
 import json
-import threading
 import os
 from unittest.mock import MagicMock
 
@@ -208,6 +207,24 @@ def test_keep_both_leaves_your_file_and_saves_the_new_version_beside_it(fake_fil
 
 # region the answer to always use, and each case's own default
 
+def answer_when_asked(job, answer: dict) -> None:
+    """Reply to the next question the job asks, as it is asked.
+
+    Not on a timer: a reply that lands before `ask` starts waiting is cleared by it, and the
+    test then waits out the whole timeout - which a slow CI machine did, three runs in four.
+    """
+
+    emit = job.emit
+
+    def emitting(event):
+        emit(event)
+        if event.get('type') == 'question' and job.emit is emitting:
+            job.emit = emit
+            job.reply(answer)
+
+    job.emit = emitting
+
+
 def a_real_job():
     return server.Job(server.ACTION_BOOKMARKS, ['EPUB'], 'Someone')
 
@@ -238,7 +255,7 @@ def test_an_answer_to_always_use_reaches_only_its_own_case():
 
 def test_ticking_always_during_a_run_answers_the_rest_of_that_case():
     job = a_real_job()
-    threading.Timer(0.05, lambda: job.reply({'choice': 'yes', 'date': '', 'always': True})).start()
+    answer_when_asked(job, {'choice': 'yes', 'date': '', 'always': True})
     question = {'name': server.INFERRED_DATE_QUESTION, 'scenario': 'ao3-older', 'count': 1}
 
     assert job.ask(question, {'choice': 'no'})['choice'] == 'yes'

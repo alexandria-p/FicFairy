@@ -31,6 +31,11 @@ export interface PageConfig {
   feedbackUrl: string;
   /** the Turnstile widget's site key - public by design, the secret half is the Worker's */
   turnstileSiteKey: string;
+  /**
+   * FicFairy's Hardcover app (a public client id - every sign-in address carries it), or '' for
+   * no Sync with Hardcover. Written by the build; never kept in the repository
+   */
+  hardcoverClientId: string;
 }
 
 export const DEFAULT_PAGE_CONFIG: PageConfig = {
@@ -43,6 +48,7 @@ export const DEFAULT_PAGE_CONFIG: PageConfig = {
   releasesRepo: 'alexandria-p/FicFairy',
   feedbackUrl: '',
   turnstileSiteKey: '',
+  hardcoverClientId: '',
 };
 
 export const PAGE_CONFIG_FILE = 'app-config.json';
@@ -330,6 +336,10 @@ export function readPageConfig(raw: unknown): PageConfig {
         ? given['releasesRepo'].trim()
         : DEFAULT_PAGE_CONFIG.releasesRepo,
     ...readFeedbackConfig(given),
+    hardcoverClientId:
+      typeof given['hardcoverClientId'] === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(given['hardcoverClientId'].trim())
+        ? given['hardcoverClientId'].trim()
+        : '',
   };
 }
 

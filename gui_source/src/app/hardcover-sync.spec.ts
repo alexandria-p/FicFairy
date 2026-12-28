@@ -1,0 +1,529 @@
+import { describe, expect, it } from 'vitest';
+import { Bookmark } from './bookmarks';
+import { HardcoverAccount, HardcoverApi } from './hardcover';
+import {
+  DEFAULT_SYNC_OPTIONS,
+  DEFAULT_FILING,
+  FAN_FICTION,
+  HardcoverSync,
+  SyncFile,
+  SyncOptions,
+  creationOrder,
+  descriptionFor,
+  filingFrom,
+  gql,
+  isSyncFile,
+  payloadFor,
+  ratingFromTags,
+  sameBook,
+  syncFilePath,
+  worksToSync,
+} from './hardcover-sync';
+import { MemoryStore } from './memory-store';
+
+const ACCOUNT: HardcoverAccount = { id: 7, username: 'reader', allowed: true, checkedAt: 0 };
+const NOW = Date.parse('2026-12-28T12:00:00Z');
+
+function work(id: string, extra: Partial<Bookmark> = {}): Bookmark {
+  return {
+    id,
+    link: `https://archiveofourown.org/works/${id}`,
+    title: `Fic ${id}`,
+    authors: [`author${id}`],
+    date_created: null,
+    date_updated: '2026-01-01',
+    fandoms: ['Heated Rivalry'],
+    warnings: ['No Archive Warnings Apply'],
+    tags: { rating: 'Explicit', categories: ['M/M'], relationships: ['A/B'], characters: ['A', 'B'], additional: ['Fluff'] },
+    summary: 'A summary.',
+    words: 1000,
+    chapters_published: 1,
+    chapters_total: 1,
+    comments: 0,
+    kudos: 0,
+    bookmarks: 0,
+    hits: 0,
+    date_bookmarked: '2026-01-0' + (Number(id) % 9 || 1),
+    bookmark_notes: '',
+    bookmark_tags: [],
+    bookmark_collections: [],
+    bookmark_private: false,
+    bookmark_rec: false,
+    bookmarked: true,
+    ...extra,
+  };
+}
+
+/**
+ * Hardcover, standing in: answers each query by what it asks for, and records every request with
+ * how many fields it held - so a test can count what the sync spent, and what it asked to make.
+ */
+class FakeHardcover {
+  requests: { query: string; variables: Record<string, unknown>; cost: number }[] = [];
+  /** books on Hardcover, by title */
+  books: { id: number; slug: string; title: string; authors: string[] }[] = [];
+  /** how many books this account made in the last day, as Hardcover counts */
+  madeToday = 0;
+  /** a new book's page address only once its details are set ('update'), or only later ('later') */
+  slugLate: '' | 'update' | 'later' = '';
+  /** throttle every insert_book after this many */
+  throttleAfter = Infinity;
+  made = 0;
+  userBooks: { id: number; book_id: number; status_id: number; rating: number | null; private_notes: string | null; privacy_setting_id: number }[] = [];
+  lists: { id: number; name: string }[] = [];
+  listBooks: { id: number; list_id: number; book_id: number }[] = [];
+  categoryAfterUpdate = FAN_FICTION;
+  private next = 1000;
+
+  async query<T>(query: string, variables: Record<string, unknown> = {}, cost = 1): Promise<T> {
+    this.requests.push({ query, variables, cost });
+    return this.answer(query, variables) as T;
+  }
+
+  get mutations(): string[] {
+    return this.requests.filter((r) => r.query.startsWith('mutation')).map((r) => r.query);
+  }
+
+  inserted(name: string): number {
+    return this.mutations.reduce((n, q) => n + (q.match(new RegExp(`${name}\\(`, 'g'))?.length ?? 0), 0);
+  }
+
+  private answer(query: string, variables: Record<string, unknown>): unknown {
+    if (query.includes('books_aggregate')) return { books_aggregate: { aggregate: { count: this.madeToday } } };
+    if (query.includes('book_category_id: {_eq: 5}') && query.startsWith('query {')) {
+      return { books: [{ literary_type_id: 1, editions: [{ reading_format_id: 4, edition_format: 'Web' }] }] };
+    }
+    if (query.includes('books(where: {title')) {
+      const titles = variables['titles'] as string[];
+      return {
+        books: this.books
+          .filter((b) => titles.includes(b.title))
+          .map((b) => ({ id: b.id, slug: b.slug, title: b.title, contributions: b.authors.map((name) => ({ author: { name } })) })),
+      };
+    }
+    if (query.includes('books(where: {id')) {
+      const ids = variables['ids'] as number[];
+      return { books: this.books.filter((b) => ids.includes(b.id)).map((b) => ({ id: b.id, slug: b.slug })) };
+    }
+    if (query.includes('search(')) return { search: { results: { hits: [] } } };
+    if (query.includes('authors(where')) return { authors: [] };
+    if (query.includes('lists(where')) return { lists: this.lists };
+    if (query.includes('user_books(where')) {
+      const ids = variables['ids'] as number[];
+      return { user_books: this.userBooks.filter((u) => ids.includes(u.book_id)) };
+    }
+    if (query.includes('reading_journals(where')) return { reading_journals: [] };
+    if (query.includes('list_books(where')) return { list_books: this.listBooks };
+    if (query.startsWith('mutation')) {
+      const data: Record<string, unknown> = {};
+      const fields = [...query.matchAll(/(m\d+): (\w+)\(/g)];
+      if (!fields.length) {
+        const name = /mutation \{ (\w+)\(/.exec(query)![1];
+        data[name] = this.mutate(name, query);
+        return data;
+      }
+      for (const [, alias, name] of fields) data[alias] = this.mutate(name, query);
+      return data;
+    }
+    throw new Error(`unexpected query: ${query}`);
+  }
+
+  private mutate(name: string, query: string): unknown {
+    const id = this.next++;
+    switch (name) {
+      case 'insert_book':
+        if (this.made >= this.throttleAfter) return { id: null, created: false, throttled: true, errors: null, edition: null };
+        this.made++;
+        if (this.slugLate) this.books.push({ id, slug: `fic-${id}`, title: `made ${id}`, authors: [] });
+        return { id, created: true, throttled: false, errors: null, edition: { book: { id, slug: this.slugLate ? '' : `fic-${id}` } } };
+      case 'update_book': {
+        const bookId = Number(/update_book\(id: (\d+)/.exec(query)?.[1]);
+        return { errors: null, book: { book_category_id: this.categoryAfterUpdate, slug: this.slugLate === 'update' ? `fic-${bookId}` : null } };
+      }
+      case 'insert_author':
+        return { id, errors: null };
+      case 'insert_list': {
+        const listName = /name: "([^"]+)"/.exec(query)?.[1] ?? '';
+        this.lists.push({ id, name: listName });
+        return { id, errors: null };
+      }
+      default:
+        return { id, error: null, errors: null };
+    }
+  }
+}
+
+function sync(fake: FakeHardcover, store: MemoryStore, options: Partial<SyncOptions> = {}, lines: string[] = []) {
+  return new HardcoverSync(
+    fake as unknown as HardcoverApi,
+    store,
+    ACCOUNT,
+    { ...DEFAULT_SYNC_OPTIONS, ...options },
+    { line: (text) => lines.push(text), progress: () => {} },
+    () => NOW,
+  );
+}
+
+function fileIn(store: MemoryStore): SyncFile {
+  return JSON.parse(store.files.get(syncFilePath(ACCOUNT.id))!) as SyncFile;
+}
+
+describe('Hardcover sync', () => {
+  // region what a fic sends
+
+  describe('a star rating from bookmark tags', () => {
+    it('reads every accepted form', () => {
+      expect(ratingFromTags(['4'])).toBe(4);
+      expect(ratingFromTags(['4.5'])).toBe(4.5);
+      expect(ratingFromTags(['4 star'])).toBe(4);
+      expect(ratingFromTags(['3.5 stars'])).toBe(3.5);
+      expect(ratingFromTags(['⭐️⭐️⭐️⭐️'])).toBe(4);
+      expect(ratingFromTags(['★★'])).toBe(2);
+    });
+
+    it('takes no rating from other tags, or outside 0.5 to 5 in halves', () => {
+      expect(ratingFromTags(['Fluff', 'reread'])).toBeNull();
+      expect(ratingFromTags(['0'])).toBeNull();
+      expect(ratingFromTags(['6 stars'])).toBeNull();
+      expect(ratingFromTags(['4.3'])).toBeNull();
+    });
+
+    it('gives no rating, and says so, when the tags disagree', () => {
+      expect(ratingFromTags(['4', '5 stars'])).toBe('conflict');
+      expect(ratingFromTags(['4', '4 stars'])).toBe(4);
+    });
+  });
+
+  it("describes a created fic page by its summary, a blank line, then its fandoms' fanfiction", () => {
+    expect(descriptionFor(work('1', { fandoms: ['Heated Rivalry', 'Hockey RPF'] }))).toBe(
+      'A summary.\n\n(Heated Rivalry, Hockey RPF fanfiction)',
+    );
+    expect(descriptionFor(work('2', { fandoms: [], summary: '' }))).toBe('(Fanfiction)');
+  });
+
+  it('writes the comment as the journal entry - never the summary - tagged with the fandoms and rec', () => {
+    const payload = payloadFor(
+      work('1', { bookmark_rec: true, bookmark_notes: '<p>Loved it &amp; more</p>', bookmark_tags: ['4 stars', 'comfort'] }),
+      { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true },
+    );
+    expect(payload.entry).toBe('Loved it & more');
+    expect(payload.notes).toBeNull();
+    expect(payload.rating).toBe(4);
+    expect(payload.tags).toEqual(['Heated Rivalry', 'rec', 'comfort']);
+    expect(payload.lists).toEqual(['Fanfiction', 'Fanfiction recs']);
+  });
+
+  it('puts the comment in the private notes only when asked, journal entry or not', () => {
+    const loved = work('1', { bookmark_notes: 'Loved it' });
+    expect(payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, journal: false }).notes).toBeNull();
+    expect(payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, journal: false }).entry).toBeNull();
+    expect(payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, journal: false, notesComment: true }).notes).toBe('Loved it');
+    const both = payloadFor(loved, { ...DEFAULT_SYNC_OPTIONS, notesComment: true });
+    expect(both.notes).toBe('Loved it');
+    expect(both.entry).toBe('Loved it');
+  });
+
+  it('makes a journal entry only for a fic with a comment or tags of its own, unless asked for always', () => {
+    const options = { ...DEFAULT_SYNC_OPTIONS, bookmarkTags: true };
+    // fandoms, rec, a rating and the same-on-every-entry tag are not the reader's own to log
+    const bare = work('1', { bookmark_rec: true, bookmark_tags: ['4 stars', 'rec'] });
+    expect(payloadFor(bare, { ...options, useEntryTag: true }).entry).toBeNull();
+    expect(payloadFor(bare, { ...options, emptyJournal: true }).entry).toBe('');
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), options).entry).toBe('yes');
+    expect(payloadFor(work('1', { bookmark_tags: ['comfort'] }), options).entry).toBe('');
+    // tags not being copied count for nothing
+    expect(payloadFor(work('1', { bookmark_tags: ['comfort'] }), DEFAULT_SYNC_OPTIONS).entry).toBeNull();
+    // nor does a comment not being written into it
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journalComment: false }).entry).toBeNull();
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journalComment: false, emptyJournal: true }).entry).toBe('');
+    // and none at all when no journal entries are asked for
+    expect(payloadFor(work('1', { bookmark_notes: 'yes' }), { ...options, journal: false, emptyJournal: true }).entry).toBeNull();
+  });
+
+  it('puts a tag of the reader\'s own on every journal note only when asked', () => {
+    expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).tags).not.toContain('fic');
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true }).tags).toEqual(['fic', 'Heated Rivalry']);
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: ' from FicFairy ' }).tags[0]).toBe('from FicFairy');
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: ' ' }).tags).toEqual(['Heated Rivalry']);
+  });
+
+  it('leaves the bookmark tags out unless asked, and each fandom gets a list when asked', () => {
+    const payload = payloadFor(work('1', { bookmark_tags: ['comfort'] }), { ...DEFAULT_SYNC_OPTIONS, fandomLists: true });
+    expect(payload.tags).toEqual(['Heated Rivalry']);
+    expect(payload.lists).toEqual(['Fanfiction', 'Heated Rivalry']);
+  });
+
+  it('matches a fic by its title and an author in common', () => {
+    expect(sameBook('Fic 1', ['author1'], work('1'))).toBe(true);
+    expect(sameBook('fic  1', ['AUTHOR1'], work('1'))).toBe(true);
+    expect(sameBook('Fic 1', ['someone else'], work('1'))).toBe(false);
+    expect(sameBook('Another', ['author1'], work('1'))).toBe(false);
+  });
+
+  it('writes a value into a query with bare keys and escaped strings', () => {
+    expect(gql({ name: 'A "quoted" list', ids: [1, 2], skip: undefined })).toBe('{name: "A \\"quoted\\" list", ids: [1, 2]}');
+  });
+
+  // endregion
+
+  // region which fics
+
+  it('syncs indexed works only - recs alone when asked, or just the ticked ones', () => {
+    const works = [
+      work('1', { bookmark_rec: true }),
+      work('2'),
+      work('3', { bookmark_type: 'series bookmark' }),
+      work('4', { unindexed: true }),
+      work('5', { placeholder: true }),
+    ];
+    expect(worksToSync(works, DEFAULT_SYNC_OPTIONS).map((w) => w.id)).toEqual(['1', '2']);
+    expect(worksToSync(works, { ...DEFAULT_SYNC_OPTIONS, scope: 'recs' }).map((w) => w.id)).toEqual(['1']);
+    expect(worksToSync(works, { ...DEFAULT_SYNC_OPTIONS, workIds: ['2', '3'] }).map((w) => w.id)).toEqual(['2']);
+  });
+
+  it('makes fic pages for recs first, then rated fics, then the newest bookmarks', () => {
+    const works = [
+      work('1', { date_bookmarked: '2026-01-01' }),
+      work('2', { date_bookmarked: '2026-03-01' }),
+      work('3', { bookmark_tags: ['4'], date_bookmarked: '2026-01-02' }),
+      work('4', { bookmark_rec: true, date_bookmarked: '2025-01-01' }),
+    ];
+    expect(creationOrder(works, DEFAULT_SYNC_OPTIONS).map((w) => w.id)).toEqual(['4', '3', '2', '1']);
+    expect(creationOrder(works, { ...DEFAULT_SYNC_OPTIONS, createOrder: 'oldest' }).map((w) => w.id)).toEqual(['4', '1', '3', '2']);
+  });
+
+  // endregion
+
+  // region filed as fan fiction
+
+  it("files new fic pages the way Hardcover's own fan fiction is filed", () => {
+    expect(
+      filingFrom([
+        { literary_type_id: 1, editions: [{ reading_format_id: 4, edition_format: 'Web' }] },
+        { literary_type_id: 1, editions: [{ reading_format_id: 4, edition_format: 'Web' }, { reading_format_id: 1, edition_format: null }] },
+        { literary_type_id: null, editions: [] },
+      ]),
+    ).toEqual({ literary_type_id: 1, reading_format_id: 4, edition_format: 'Web' });
+    expect(filingFrom([])).toEqual(DEFAULT_FILING);
+  });
+
+  it("saves a new book's page address in the same sync, though creating it gave none", async () => {
+    for (const late of ['update', 'later'] as const) {
+      const fake = new FakeHardcover();
+      fake.slugLate = late;
+      const store = new MemoryStore();
+      await sync(fake, store).run([work('1')]);
+      const path = [...store.files.keys()].find((key) => key.startsWith('hardcover/'))!;
+      const saved = JSON.parse(store.files.get(path)!).works['1'];
+      expect(saved.slug).toBe(`fic-${saved.book_id}`);
+      // asked for by id only when the details' answer still had none
+      expect(fake.requests.some((r) => r.query.includes('books(where: {id'))).toBe(late === 'later');
+    }
+  });
+
+  it('makes a fic page by its title, sets it as Fan Fiction with its description, and says so if it did not take', async () => {
+    const fake = new FakeHardcover();
+    const store = new MemoryStore();
+    const made = await sync(fake, store).run([work('1')]);
+    const insert = fake.mutations.find((q) => q.includes('insert_book('))!;
+    expect(insert).toContain('title: "Fic 1"');
+    expect(insert).toContain('reading_format_id: 4');
+    expect(insert).toContain('edition_format: "Web"');
+    expect(insert).not.toContain('isbn');
+    const update = fake.mutations.find((q) => q.includes('update_book('))!;
+    expect(update).toContain(`book_category_id: ${FAN_FICTION}`);
+    expect(update).toContain('description: "A summary.\\n\\n(Heated Rivalry fanfiction)"');
+    expect(made.notFiled).toEqual([]);
+
+    fake.categoryAfterUpdate = 1;
+    const again = await sync(fake, new MemoryStore()).run([work('2')]);
+    expect(again.notFiled?.map((p) => p.id)).toEqual(['2']);
+  });
+
+  // endregion
+
+  // region never the 51st new book
+
+  it('never asks for more new books than are left of the 50 a day, and carries on with the rest', async () => {
+    const fake = new FakeHardcover();
+    fake.madeToday = 48;
+    fake.books = [{ id: 1, slug: 'on-hardcover', title: 'Fic 9', authors: ['author9'] }];
+    const store = new MemoryStore();
+    const works = ['1', '2', '3', '4', '9'].map((id) => work(id));
+    const result = await sync(fake, store).run(works);
+    expect(fake.inserted('insert_book')).toBe(2);
+    expect(result.booksMade).toBe(2);
+    expect(result.limitReached).toBe(true);
+    expect(result.waiting).toHaveLength(2);
+    // the fic already on Hardcover was still synced
+    expect(fileIn(store).works['9'].book_id).toBe(1);
+    expect(fileIn(store).works['9'].syncs?.length).toBe(1);
+  });
+
+  it('counts the fic pages this library made in the last day too, and takes the larger count', async () => {
+    const fake = new FakeHardcover();
+    fake.madeToday = 0;
+    const store = new MemoryStore();
+    const recent = Object.fromEntries(
+      Array.from({ length: 50 }, (_, i) => [String(100 + i), { book_id: i + 1, created_at: new Date(NOW - 60_000).toISOString() }]),
+    );
+    await store.write(syncFilePath(ACCOUNT.id), new Response(JSON.stringify({ account: ACCOUNT, works: recent, lists: {}, authors: {} })));
+    const result = await sync(fake, store).run([work('1')]);
+    expect(fake.inserted('insert_book')).toBe(0);
+    expect(result.waiting.map((w) => w.id)).toEqual(['1']);
+  });
+
+  it('stops making fic pages at once when Hardcover says throttled, and never asks again', async () => {
+    const fake = new FakeHardcover();
+    fake.throttleAfter = 1;
+    const result = await sync(fake, new MemoryStore()).run(['1', '2', '3', '4'].map((id) => work(id)));
+    expect(fake.inserted('insert_book')).toBe(2);
+    expect(result.booksMade).toBe(1);
+    expect(result.limitReached).toBe(true);
+    expect(result.waiting).toHaveLength(3);
+  });
+
+  it('makes no fic pages when not asked to, and lists the fics not on Hardcover', async () => {
+    const fake = new FakeHardcover();
+    const result = await sync(fake, new MemoryStore(), { create: false }).run([work('1')]);
+    expect(fake.inserted('insert_book')).toBe(0);
+    expect(result.waiting.map((w) => w.error)).toEqual(['not on Hardcover']);
+  });
+
+  // endregion
+
+  // region the profile entry, and syncing again
+
+  it('marks a new entry Read as an import, at the privacy asked for, with its note and lists', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    const result = await sync(fake, store, { entryPrivacy: 2 }).run([work('1', { bookmark_tags: ['5'], bookmark_notes: 'yes' })]);
+    const all = fake.mutations.join('\n');
+    expect(all).toContain('insert_user_book(object: {book_id: 1, status_id: 3, rating: 5, privacy_setting_id: 2, imported: true})');
+    expect(all).toContain('insert_reading_journal(');
+    expect(all).toContain('entry: "yes"');
+    expect(all).toContain('privacy_setting_id: 3');
+    expect(all).toContain('{tag: "Heated Rivalry", category: "Tag", spoiler: false}');
+    expect(all).not.toContain('{tag: "fic"');
+    expect(fake.inserted('insert_list_book')).toBe(1);
+    expect(result.made).toBe(1);
+    const file = fileIn(store);
+    expect(isSyncFile(file)).toBe(true);
+    expect(file.works['1'].syncs?.[0].did).toBe('made');
+    expect(file.lists['Fanfiction']).toBeTruthy();
+  });
+
+  it('passes over a fic whose data has not changed, without asking Hardcover about it', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1')]);
+    fake.requests = [];
+    const result = await sync(fake, store).run([work('1')]);
+    expect(result.unchanged).toBe(1);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it("fetches a synced fic's book page address when it was saved without one - and asks nothing once known", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: '', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1')]);
+    const path = [...store.files.keys()].find((key) => key.startsWith('hardcover/'))!;
+    expect(JSON.parse(store.files.get(path)!).works['1'].slug).toBeFalsy();
+
+    fake.books[0].slug = 'fic-1';
+    fake.requests = [];
+    await sync(fake, store).run([work('1')]);
+    expect(JSON.parse(store.files.get(path)!).works['1'].slug).toBe('fic-1');
+    expect(fake.requests).toHaveLength(1);
+
+    fake.requests = [];
+    await sync(fake, store).run([work('1')]);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('updates only what changed, and never sets Read again on an entry already read', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store, { journal: false, notesComment: true }).run([work('1')]);
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: null, privacy_setting_id: 3 }];
+    fake.requests = [];
+    const result = await sync(fake, store, { journal: false, notesComment: true }).run([work('1', { bookmark_notes: 'a new comment' })]);
+    const update = fake.mutations.find((q) => q.includes('update_user_book'))!;
+    expect(update).toContain('private_notes: "a new comment"');
+    expect(update).not.toContain('status_id');
+    expect(update).not.toContain('rating');
+    expect(fake.inserted('insert_user_book')).toBe(0);
+    expect(result.updated).toBe(1);
+    expect(fileIn(store).works['1'].syncs?.map((s) => s.did)).toEqual(['made', 'updated']);
+  });
+
+  it('updates the journal entry in place when the comment changes, leaving the private notes alone', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1', { bookmark_notes: 'first' })]);
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: 'my own', privacy_setting_id: 3 }];
+    fake.requests = [];
+    await sync(fake, store).run([work('1', { bookmark_notes: 'second' })]);
+    const all = fake.mutations.join('\n');
+    expect(all).toContain('update_reading_journal(');
+    expect(all).toContain('entry: "second"');
+    expect(all).not.toContain('private_notes');
+    expect(fake.inserted('insert_reading_journal')).toBe(0);
+  });
+
+  it('writes the journal entry at the privacy asked for, and updates it when that changes', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1', { bookmark_notes: 'yes' })]);
+    expect(fake.mutations.find((q) => q.includes('insert_reading_journal'))).toContain('privacy_setting_id: 3');
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: null, privacy_setting_id: 3 }];
+    fake.requests = [];
+    await sync(fake, store, { journalPrivacy: 1 }).run([work('1', { bookmark_notes: 'yes' })]);
+    const update = fake.mutations.find((q) => q.includes('update_reading_journal'))!;
+    expect(update).toContain('privacy_setting_id: 1');
+    expect(fake.mutations.join('\n')).not.toContain('update_user_book');
+  });
+
+  it('writes no journal entry when none is asked for', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    await sync(fake, new MemoryStore(), { journal: false }).run([work('1', { bookmark_notes: 'yes' })]);
+    const all = fake.mutations.join('\n');
+    expect(all).not.toContain('reading_journal');
+    expect(all).not.toContain('private_notes');
+  });
+
+  it('takes a fic off the rec list it put it on once it is no longer a rec, and off no other list', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1', { bookmark_rec: true })]);
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: null, privacy_setting_id: 3 }];
+    const listed = fileIn(store).works['1'].list_books!;
+    fake.listBooks = Object.entries(listed).map(([list, id]) => ({ id, list_id: Number(list), book_id: 1 }));
+    fake.requests = [];
+    await sync(fake, store).run([work('1', { bookmark_rec: false })]);
+    const deletes = fake.mutations.join('\n').match(/delete_list_book\(id: (\d+)\)/g) ?? [];
+    const recListId = fileIn(store).lists['Fanfiction recs'];
+    expect(deletes).toEqual([`delete_list_book(id: ${listed[String(recListId)]})`]);
+  });
+
+  it('keeps every request within Hardcover\u2019s burst', async () => {
+    const fake = new FakeHardcover();
+    fake.books = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, slug: `f${i}`, title: `Fic ${i + 1}`, authors: [`author${i + 1}`] }));
+    await sync(fake, new MemoryStore()).run(fake.books.map((b) => work(String(b.id))));
+    for (const request of fake.requests) {
+      const fields = request.query.startsWith('mutation') ? (request.query.match(/m\d+: /g)?.length ?? 1) : 1;
+      expect(fields).toBeLessThanOrEqual(10);
+      expect(request.cost).toBe(fields);
+    }
+  });
+
+  // endregion
+});
