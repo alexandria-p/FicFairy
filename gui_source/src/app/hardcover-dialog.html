@@ -147,27 +147,30 @@
                 @if (options().useBookTags) {
                   <input class="text nested" type="text" name="bookCustomTags" aria-label="Custom tags for every book, comma separated" placeholder="Comma separated, like: fanfic, ao3" [value]="options().bookCustomTags" (change)="set('bookCustomTags', $any($event.target).value)" />
                 }
-                @if (options().ficTags || options().bookBookmarkTags || options().useBookTags) {
+                <label class="with-box">
+                  <input type="checkbox" name="bookRecTag" [checked]="options().bookRecTag" (change)="set('bookRecTag', $any($event.target).checked)" />
+                  Add <code>rec</code> tag for recommended bookmarks
+                </label>
+                @if (!options().onlyNew) {
+                  <label class="with-box">
+                    <input type="checkbox" name="keepBookTags" [checked]="options().keepBookTags" (change)="set('keepBookTags', $any($event.target).checked)" />
+                    Don't add new tags to any existing library entry
+                  </label>
+                  @if (options().keepBookTags) {
+                    <p class="hint nested keep-book-hint">
+                      A fic already in your Hardcover profile - with a status in your library, or any reading journal entry - keeps
+                      its book's tags exactly as they are. Fics new to your profile still get them, and if you untick this later the
+                      next sync adds the tags held back.
+                    </p>
+                  }
+                }
+                @if (options().ficTags || options().bookBookmarkTags || options().useBookTags || options().bookRecTag) {
                   <p class="hint nested fic-tags-hint">
                     Tags on a book are public: everyone sees them on its page. Tags you already gave the book are kept, and unticking
                     these later takes none away.
                   </p>
                 }
               </div>
-              @if (!options().onlyNew) {
-                <label class="with-box">
-                  <input type="checkbox" name="tagExisting" [checked]="options().tagExisting" (change)="set('tagExisting', $any($event.target).checked)" />
-                  Add new tags to fics already in your Hardcover profile
-                </label>
-                <p class="hint nested tag-existing-hint">
-                  @if (options().tagExisting) {
-                    Applies to every tag you choose for the journal entry and the book.
-                  } @else {
-                    A fic already in your Hardcover profile - with a status in your library, or any reading journal entry - keeps
-                    its tags exactly as they are: no new tags on its journal entry or its book. Fics new to your profile still get them.
-                  }
-                </p>
-              }
               <label class="row">
                 Who can see your library entries
                 <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">
@@ -212,10 +215,27 @@
                   @if (options().useEntryTag) {
                     <input class="text nested" type="text" name="entryTag" aria-label="Custom tags for every journal entry, comma separated" placeholder="Comma separated, like: fanfic, ao3" [value]="options().entryTag" (change)="set('entryTag', $any($event.target).value)" />
                   }
+                  <label class="with-box">
+                    <input type="checkbox" name="journalRecTag" [checked]="options().journalRecTag" (change)="set('journalRecTag', $any($event.target).checked)" />
+                    Add <code>rec</code> tag for recommended bookmarks
+                  </label>
+                  @if (!options().onlyNew) {
+                    <label class="with-box">
+                      <input type="checkbox" name="keepJournalTags" [checked]="options().keepJournalTags" (change)="set('keepJournalTags', $any($event.target).checked)" />
+                      Don't add new tags to any existing journal entry
+                    </label>
+                    @if (options().keepJournalTags) {
+                      <p class="hint nested keep-journal-hint">
+                        A fic already in your Hardcover profile - with a status in your library, or any reading journal entry - keeps
+                        its journal entry's tags exactly as they are: its text is still brought up to date. Fics new to your profile
+                        still get them, and if you untick this later the next sync adds the tags held back.
+                      </p>
+                    }
+                  }
                   <p class="hint nested">
                     A fic gets a journal entry only when it has something chosen here to put in it: a comment, or tags.
-                    Its fandoms and <code>rec</code> are added to every entry that is made, and all of it goes on the same
-                    entry as the bookmark comment.
+                    Its fandoms (and <code>rec</code>, if ticked) are added to every entry that is made, and all of it goes on the
+                    same entry as the bookmark comment.
                   </p>
                   <label class="row">
                     Who can see your journal entries

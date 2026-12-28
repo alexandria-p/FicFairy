@@ -275,6 +275,16 @@ describe('Hardcover sync', () => {
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, useEntryTag: true, entryTag: ' ' }).tags).toEqual(['Heated Rivalry']);
   });
 
+  it('tags a recommended bookmark rec on its journal entry unless unticked, and on its book only when asked', () => {
+    const rec = work('1', { bookmark_rec: true });
+    expect(payloadFor(rec, DEFAULT_SYNC_OPTIONS).tags).toContain('rec');
+    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, journalRecTag: false }).tags).not.toContain('rec');
+    expect(payloadFor(rec, DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
+    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true }).bookTags).toEqual(['rec']);
+    expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true }).bookTags).toEqual([]);
+    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, ficTags: true, bookRecTag: true }).bookTags).toContain('rec');
+  });
+
   it("puts the fic's own AO3 tags on its journal entry only when asked", () => {
     expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).tags).toEqual(['Heated Rivalry']);
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, journalFicTags: true }).tags).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
@@ -581,7 +591,7 @@ describe('Hardcover sync', () => {
     fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
     fake.journaled = [2];
     const fic = (id: string) => work(id, { bookmark_notes: 'yes', bookmark_tags: ['comfort'] });
-    await sync(fake, new MemoryStore(), { tagExisting: false, ficTags: true, bookBookmarkTags: true, bookmarkTags: true }).run([fic('1'), fic('2'), fic('3')]);
+    await sync(fake, new MemoryStore(), { keepBookTags: true, keepJournalTags: true, ficTags: true, bookBookmarkTags: true, bookmarkTags: true }).run([fic('1'), fic('2'), fic('3')]);
     const notes = fake.mutations.flatMap((q) => q.split(/m\d+: /)).filter((q) => q.includes('insert_reading_journal'));
     expect(notes).toHaveLength(3);
     expect(notes.find((q) => q.includes('book_id: 1,'))).toContain('tags: []');
@@ -592,6 +602,30 @@ describe('Hardcover sync', () => {
     expect(upserts[0]).toContain('upsert_tags(id: 3,');
   });
 
+  it("keeps only the tags asked to be kept: a fic already there can keep its journal entry's tags and still get book tags", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
+    await sync(fake, new MemoryStore(), { keepJournalTags: true, ficTags: true, bookmarkTags: true }).run([
+      work('1', { bookmark_notes: 'yes', bookmark_tags: ['comfort'] }),
+    ]);
+    const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
+    expect(sent.find((q) => q.includes('insert_reading_journal'))).toContain('tags: []');
+    expect(sent.filter((q) => q.includes('upsert_tags(id: 1,'))).toHaveLength(1);
+  });
+
+  it("keeps a book's tags and still tags the journal entry when only the book's are to be kept", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
+    await sync(fake, new MemoryStore(), { keepBookTags: true, ficTags: true, bookmarkTags: true }).run([
+      work('1', { bookmark_notes: 'yes', bookmark_tags: ['comfort'] }),
+    ]);
+    const sent = fake.mutations.flatMap((q) => q.split(/m\d+: /));
+    expect(sent.find((q) => q.includes('insert_reading_journal'))).toContain('tag: "comfort"');
+    expect(sent.filter((q) => q.includes('upsert_tags'))).toEqual([]);
+  });
+
   it('adds the tags it held back once new tags may be added again, and leaves alone what it already tagged', async () => {
     const fake = new FakeHardcover();
     fake.books = [1, 2].map((n) => ({ id: n, slug: `fic-${n}`, title: `Fic ${n}`, authors: [`author${n}`] }));
@@ -600,11 +634,11 @@ describe('Hardcover sync', () => {
     const store = new MemoryStore();
     const fic = (id: string) => work(id, { bookmark_notes: 'yes', bookmark_tags: ['comfort'] });
     const options = { ficTags: true, bookBookmarkTags: true, bookmarkTags: true };
-    await sync(fake, store, { ...options, tagExisting: false }).run([fic('1'), fic('2')]);
+    await sync(fake, store, { ...options, keepBookTags: true, keepJournalTags: true }).run([fic('1'), fic('2')]);
     // held again: nothing to send while the setting stays
     fake.userBooks.push({ id: 51, book_id: 2, status_id: 3, rating: null, privacy_setting_id: 3 });
     fake.requests = [];
-    const again = await sync(fake, store, { ...options, tagExisting: false }).run([fic('1'), fic('2')]);
+    const again = await sync(fake, store, { ...options, keepBookTags: true, keepJournalTags: true }).run([fic('1'), fic('2')]);
     expect(again.unchanged).toBe(2);
     expect(fake.mutations).toEqual([]);
     // allowed again: fic 1 gets the tags held back - only those not on Hardcover already - and fic 2 nothing new
@@ -630,7 +664,7 @@ describe('Hardcover sync', () => {
     await sync(fake, store).run([work('1', { bookmark_notes: 'first' })]);
     fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, privacy_setting_id: 3 }];
     fake.requests = [];
-    await sync(fake, store, { tagExisting: false }).run([work('1', { bookmark_notes: 'second' })]);
+    await sync(fake, store, { keepJournalTags: true }).run([work('1', { bookmark_notes: 'second' })]);
     const update = fake.mutations.find((q) => q.includes('update_reading_journal('))!;
     expect(update).toContain('entry: "second"');
     expect(update).not.toContain('tags');
@@ -645,6 +679,28 @@ describe('Hardcover sync', () => {
     expect(result.skipped).toBe(0);
     expect(result.updated).toBe(1);
     expect(fake.requests.some((r) => r.query.includes('distinct_on'))).toBe(false);
+  });
+
+  it("updates the star rating on Hardcover when the bookmark's rating tag changes, and leaves a hand-set one while it does not", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    const store = new MemoryStore();
+    await sync(fake, store, { journal: false }).run([work('1', { bookmark_tags: ['4 stars'] })]);
+    expect(fake.mutations.join('\n')).toContain('rating: 4');
+    // rated 3 by hand on Hardcover: kept while the tag still says 4
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: 3, privacy_setting_id: 3 }];
+    fake.requests = [];
+    expect((await sync(fake, store, { journal: false }).run([work('1', { bookmark_tags: ['4 stars'] })])).unchanged).toBe(1);
+    expect(fake.mutations).toEqual([]);
+    // the tag changed to 5: the rating follows
+    const result = await sync(fake, store, { journal: false }).run([work('1', { bookmark_tags: ['⭐️⭐️⭐️⭐️⭐️'] })]);
+    expect(fake.mutations.find((q) => q.includes('update_user_book'))).toContain('update_user_book(id: 50, object: {rating: 5}');
+    expect(result.updated).toBe(1);
+    // and from 5 to 4.5
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: 5, privacy_setting_id: 3 }];
+    fake.requests = [];
+    await sync(fake, store, { journal: false }).run([work('1', { bookmark_tags: ['4.5'] })]);
+    expect(fake.mutations.find((q) => q.includes('update_user_book'))).toContain('rating: 4.5');
   });
 
   it('updates only what changed, and never sets Read again on an entry already read', async () => {

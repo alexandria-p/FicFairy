@@ -37,6 +37,11 @@ function savedOptions(): SyncOptions {
     // saved before each list had a tick of its own: an empty name was the list unticked
     if (saved.useMainList === undefined && saved.mainList === '') Object.assign(saved, { useMainList: false, mainList: DEFAULT_SYNC_OPTIONS.mainList });
     if (saved.useRecList === undefined && saved.recList === '') Object.assign(saved, { useRecList: false, recList: DEFAULT_SYNC_OPTIONS.recList });
+    // saved with one box for both: "add new tags to fics already there" unticked keeps both as they were
+    const old = saved as Partial<SyncOptions> & { tagExisting?: boolean };
+    if (old.tagExisting === false && old.keepBookTags === undefined && old.keepJournalTags === undefined)
+      Object.assign(saved, { keepBookTags: true, keepJournalTags: true });
+    delete old.tagExisting;
     const skipFandoms = Array.isArray(saved.skipFandoms) ? saved.skipFandoms.filter((f) => typeof f === 'string') : [];
     return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms, workIds: null };
   } catch {
@@ -115,7 +120,7 @@ export class HardcoverDialog {
         o.journalFicTags ? "the fic's own AO3 tags" : '',
         o.bookmarkTags ? 'your bookmark tags' : '',
       ].filter(Boolean);
-      const tagWords = [...tagged, 'its fandoms and rec'].join(', ');
+      const tagWords = [...tagged, o.journalRecTag ? 'its fandoms and rec' : 'its fandoms'].join(', ');
       const holding = o.journalComment ? ', holding your bookmark comment' : '';
       if (entryCustom.length) {
         lines.push(`A journal entry for every fic${holding}, tagged with ${tagWords}, visible to ${seen(o.journalPrivacy)}.`);
@@ -132,10 +137,13 @@ export class HardcoverDialog {
       o.ficTags ? "the fic's own AO3 tags" : '',
       o.bookBookmarkTags ? 'your bookmark tags' : '',
       ...custom(o.useBookTags, o.bookCustomTags).map((t) => `"${t}"`),
+      o.bookRecTag ? '"rec" for a recommended bookmark' : '',
     ].filter(Boolean);
     if (onBook.length) lines.push(`Each fic's book on Hardcover gets ${onBook.join(', ')} as Tags, which everyone can see.`);
-    if (!o.onlyNew && o.tagExisting === false)
-      lines.push('Fics already in your Hardcover profile keep their tags as they are: no new tags are added to them.');
+    if (!o.onlyNew && (o.keepJournalTags || o.keepBookTags)) {
+      const kept = [o.keepJournalTags ? 'journal entries' : '', o.keepBookTags ? 'books' : ''].filter(Boolean).join(' and ');
+      lines.push(`Fics already in your Hardcover profile keep the tags on their ${kept} as they are: no new tags are added.`);
+    }
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
       o.useRecList && o.recList.trim() ? `any recs added to "${o.recList.trim()}" list on Hardcover` : '',

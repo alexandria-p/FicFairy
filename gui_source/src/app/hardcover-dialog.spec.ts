@@ -111,8 +111,15 @@ describe('the Sync with Hardcover window', () => {
     expect(legends()).toEqual(['Library entries']);
     expect(w.el.textContent).toContain('Each fic goes into your Hardcover library as Read.');
     expect(w.box('rate').checked).toBe(true);
-    expect(w.box('tagExisting').checked).toBe(true);
-    expect(w.el.querySelector('.tag-existing-hint')!.textContent).toContain('every tag you choose');
+    expect(w.el.querySelector('input[name=tagExisting]')).toBeNull();
+    expect(w.box('keepBookTags').checked).toBe(false);
+    expect(w.box('bookRecTag').checked).toBe(false);
+    expect(w.el.querySelector('.keep-book-hint')).toBeNull();
+    w.box('keepBookTags').click();
+    w.fixture.detectChanges();
+    expect(w.el.querySelector('.keep-book-hint')!.textContent).toContain("its book's tags exactly as they are");
+    w.box('keepBookTags').click();
+    w.fixture.detectChanges();
     expect(w.el.querySelector('input[name=notesComment]')).toBeNull();
     const status = w.el.querySelector<HTMLSelectElement>('select[name=status]')!;
     expect(status.value).toBe('3');
@@ -139,6 +146,8 @@ describe('the Sync with Hardcover window', () => {
     expect(legends()).toEqual(['Journal entries']);
     expect(w.box('journalComment').checked).toBe(true);
     expect(w.el.querySelector('input[name=emptyJournal]')).toBeNull();
+    expect(w.box('journalRecTag').checked).toBe(true);
+    expect(w.box('keepJournalTags').checked).toBe(false);
     expect(w.box('journalFicTags').checked).toBe(false);
     expect(w.box('bookmarkTags').checked).toBe(false);
     expect(w.el.querySelector('input[name=entryTag]')).toBeNull();

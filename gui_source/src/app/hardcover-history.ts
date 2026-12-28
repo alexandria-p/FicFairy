@@ -97,6 +97,10 @@ export function syncSettings(options: Record<string, unknown>): string[] {
   else said.push(options['scope'] === 'recs' ? 'recs only' : 'all fics');
   if (options['onlyNew']) said.push('only fics not yet on Hardcover');
   else if (options['tagExisting'] === false) said.push('no new tags on fics already on Hardcover');
+  else {
+    if (options['keepJournalTags']) said.push('no new journal tags on fics already on Hardcover');
+    if (options['keepBookTags']) said.push('no new book tags on fics already on Hardcover');
+  }
   if (options['create'] === false) said.push('no new books made');
   if (options['rate'] !== false) said.push('rated from bookmark tags');
   if (options['notesComment']) said.push('comment in private notes');
@@ -105,6 +109,7 @@ export function syncSettings(options: Record<string, unknown>): string[] {
       options['journalComment'] !== false ? 'the comment' : '',
       options['journalFicTags'] ? 'AO3 tags' : '',
       options['bookmarkTags'] ? 'bookmark tags' : '',
+      options['journalRecTag'] === false ? 'no rec tag' : '',
       options['useEntryTag'] && String(options['entryTag'] ?? '').trim() ? `tags "${options['entryTag']}"` : '',
     ].filter(Boolean);
     said.push(`journal entries${parts.length ? ` with ${parts.join(', ')}` : ''}${options['emptyJournal'] ? ', even empty ones' : ''}`);
@@ -116,6 +121,7 @@ export function syncSettings(options: Record<string, unknown>): string[] {
     options['ficTags'] ? 'AO3 tags' : '',
     options['bookBookmarkTags'] ? 'bookmark tags' : '',
     options['useBookTags'] && String(options['bookCustomTags'] ?? '').trim() ? `tags "${options['bookCustomTags']}"` : '',
+    options['bookRecTag'] ? 'rec' : '',
   ].filter(Boolean);
   if (onBook.length) said.push(`book tags: ${onBook.join(', ')}`);
   said.push(`library entries visible to ${PRIVACY_WORDS[Number(options['entryPrivacy'] ?? 3)] ?? 'you only'}`);
