@@ -365,3 +365,10 @@ fieldset label.keep-tags {
   padding-top: 14px;
   border-top: 1px solid var(--border);
 }
+
+/* a divider under each page's Who can see */
+hr.privacy-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 12px 0 14px;
+}

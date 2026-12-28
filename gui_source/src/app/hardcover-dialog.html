@@ -128,6 +128,7 @@
                   }
                 </select>
               </label>
+              <hr class="privacy-divider" />
               <label class="with-box">
                 <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
                 Rate from bookmark tags
@@ -231,6 +232,7 @@
                   @if (options().journalPrivacy !== 3) {
                     <p class="hint nested">Your bookmark comment and the tags on each entry can then be seen by others on Hardcover.</p>
                   }
+                  <hr class="privacy-divider" />
                   <label class="with-box">
                     <input type="checkbox" name="journalAo3Tags" [checked]="options().journalAo3Tags" (change)="set('journalAo3Tags', $any($event.target).checked)" />
                     Add the fic's own AO3 tags

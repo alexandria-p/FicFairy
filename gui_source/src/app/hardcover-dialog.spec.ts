@@ -139,6 +139,7 @@ describe('the Sync with Hardcover window', () => {
     w.box('useBookTags').click();
     w.fixture.detectChanges();
     expect(w.el.querySelector('select[name=entryPrivacy]')).not.toBeNull();
+    expect(w.el.querySelector('select[name=entryPrivacy]')!.closest('label')!.nextElementSibling!.matches('hr.privacy-divider')).toBe(true);
     expect(w.el.querySelector('input[name=journal]')).toBeNull();
     next();
     expect(legends()).toEqual(['Journal entries']);
