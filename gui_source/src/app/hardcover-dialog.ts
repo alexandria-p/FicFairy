@@ -120,7 +120,7 @@ export class HardcoverDialog {
         o.journalFicTags ? "the fic's own AO3 tags" : '',
         o.bookmarkTags ? 'your bookmark tags' : '',
       ].filter(Boolean);
-      const tagWords = [...tagged, o.journalRecTag ? 'its fandoms and rec' : 'its fandoms'].join(', ');
+      const tagWords = [...tagged, o.journalRecTag && o.journalRecName.trim() ? `its fandoms and "${o.journalRecName.trim()}" for a recommended bookmark` : 'its fandoms'].join(', ');
       const holding = o.journalComment ? ', holding your bookmark comment' : '';
       if (entryCustom.length) {
         lines.push(`A journal entry for every fic${holding}, tagged with ${tagWords}, visible to ${seen(o.journalPrivacy)}.`);
@@ -137,7 +137,7 @@ export class HardcoverDialog {
       o.ficTags ? "the fic's own AO3 tags" : '',
       o.bookBookmarkTags ? 'your bookmark tags' : '',
       ...custom(o.useBookTags, o.bookCustomTags).map((t) => `"${t}"`),
-      o.bookRecTag ? '"rec" for a recommended bookmark' : '',
+      o.bookRecTag && o.bookRecName.trim() ? `"${o.bookRecName.trim()}" for a recommended bookmark` : '',
     ].filter(Boolean);
     if (onBook.length) lines.push(`Each fic's book on Hardcover gets ${onBook.join(', ')} as Tags, which everyone can see.`);
     if (!o.onlyNew && (o.keepJournalTags || o.keepBookTags)) {

@@ -109,7 +109,7 @@ export function syncSettings(options: Record<string, unknown>): string[] {
       options['journalComment'] !== false ? 'the comment' : '',
       options['journalFicTags'] ? 'AO3 tags' : '',
       options['bookmarkTags'] ? 'bookmark tags' : '',
-      options['journalRecTag'] === false ? 'no rec tag' : '',
+      options['journalRecTag'] === false ? 'no rec tag' : options['journalRecName'] && options['journalRecName'] !== 'rec' ? `"${String(options['journalRecName'])}" for recs` : '',
       options['useEntryTag'] && String(options['entryTag'] ?? '').trim() ? `tags "${options['entryTag']}"` : '',
     ].filter(Boolean);
     said.push(`journal entries${parts.length ? ` with ${parts.join(', ')}` : ''}${options['emptyJournal'] ? ', even empty ones' : ''}`);
@@ -121,7 +121,7 @@ export function syncSettings(options: Record<string, unknown>): string[] {
     options['ficTags'] ? 'AO3 tags' : '',
     options['bookBookmarkTags'] ? 'bookmark tags' : '',
     options['useBookTags'] && String(options['bookCustomTags'] ?? '').trim() ? `tags "${options['bookCustomTags']}"` : '',
-    options['bookRecTag'] ? 'rec' : '',
+    options['bookRecTag'] ? `"${String(options['bookRecName'] ?? 'rec')}" for recs` : '',
   ].filter(Boolean);
   if (onBook.length) said.push(`book tags: ${onBook.join(', ')}`);
   said.push(`library entries visible to ${PRIVACY_WORDS[Number(options['entryPrivacy'] ?? 3)] ?? 'you only'}`);

@@ -147,6 +147,7 @@ describe('the Sync with Hardcover window', () => {
     expect(w.box('journalComment').checked).toBe(true);
     expect(w.el.querySelector('input[name=emptyJournal]')).toBeNull();
     expect(w.box('journalRecTag').checked).toBe(true);
+    expect(w.el.querySelector<HTMLInputElement>('input[name=journalRecName]')!.value).toBe('rec');
     expect(w.box('keepJournalTags').checked).toBe(false);
     expect(w.box('journalFicTags').checked).toBe(false);
     expect(w.box('bookmarkTags').checked).toBe(false);
@@ -180,7 +181,7 @@ describe('the Sync with Hardcover window', () => {
     expect(review).toContain('Sync all');
     expect(review).toContain('Fics already on your Hardcover profile are updated.');
     expect(review).toContain('Each is marked Read in your library');
-    expect(review).toContain('A journal entry for each fic with a bookmark comment to add, tagged with its fandoms and rec, visible to your followers.');
+    expect(review).toContain('A journal entry for each fic with a bookmark comment to add, tagged with its fandoms and "rec" for a recommended bookmark, visible to your followers.');
     expect(review).not.toContain('rivate notes');
     expect(w.el.querySelector('.how-it-works .never-deleted')!.textContent).toContain('keeps its entry exactly as it was, comment included');
     expect(review).toContain(
@@ -266,6 +267,27 @@ describe('the Sync with Hardcover window', () => {
       expect([...w.el.querySelectorAll('.review h3')].map((h) => h.textContent)).toEqual(['Your choices']);
       expect(w.el.querySelector('.list-plan')).toBeNull();
     });
+  });
+
+  it('names the tag for a recommended bookmark in a box shown while ticked, remembered for next time, and rec again when emptied', async () => {
+    let w = await open();
+    await w.goTo(2);
+    expect(w.el.querySelector('input[name=bookRecName]')).toBeNull();
+    w.box('bookRecTag').click();
+    w.fixture.detectChanges();
+    const name = w.el.querySelector<HTMLInputElement>('input[name=bookRecName]')!;
+    expect(name.value).toBe('rec');
+    name.value = 'must read';
+    name.dispatchEvent(new Event('change'));
+    w.fixture.destroy();
+    w = await open();
+    await w.goTo(2);
+    const again = w.el.querySelector<HTMLInputElement>('input[name=bookRecName]')!;
+    expect(again.value).toBe('must read');
+    again.value = '  ';
+    again.dispatchEvent(new Event('change'));
+    w.fixture.detectChanges();
+    expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).bookRecName).toBe('rec');
   });
 
   it('offers no Sync selected fics for the whole index', async () => {

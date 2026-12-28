@@ -80,6 +80,9 @@ export interface SyncOptions {
   journalRecTag: boolean;
   /** `rec` on the book of a recommended bookmark - off to begin with */
   bookRecTag: boolean;
+  /** the tag a recommended bookmark gets on its journal entry / its book - `rec` to begin with, kept in this browser */
+  journalRecName: string;
+  bookRecName: string;
   /** the works ticked on the Works tab, by work number; null for the whole index */
   workIds: string[] | null;
   /** whether every synced fic goes on a list, and its name - kept when unticked, so ticking again brings it back */
@@ -138,6 +141,8 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   keepJournalTags: false,
   journalRecTag: true,
   bookRecTag: false,
+  journalRecName: 'rec',
+  bookRecName: 'rec',
   workIds: null,
   useMainList: true,
   mainList: 'Fanfiction',
@@ -409,6 +414,12 @@ export function ficTagsOf(work: Bookmark): string[] {
   return all.map((tag) => tag.trim()).filter((tag) => tag && !seen.has(norm(tag)) && !!seen.add(norm(tag)));
 }
 
+/** the tag for a recommended bookmark, as typed - `rec` when never set, none when emptied */
+function recTag(name: string | undefined): string[] {
+  const tag = (name ?? 'rec').trim();
+  return tag ? [tag] : [];
+}
+
 /** tags typed comma separated, each once */
 export function typedTags(text: string): string[] {
   return sameOnce((text ?? '').split(','));
@@ -423,7 +434,7 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
   const custom = options.useEntryTag ? typedTags(options.entryTag) : [];
   const chosen = [...(options.journalFicTags ? fic : []), ...(options.bookmarkTags ? bookmarked : [])];
   // fandoms and rec go on every entry made, but never make one on their own
-  const tags = [...custom, ...(work.fandoms ?? []), ...(work.bookmark_rec && options.journalRecTag !== false ? ['rec'] : []), ...chosen];
+  const tags = [...custom, ...(work.fandoms ?? []), ...(work.bookmark_rec && options.journalRecTag !== false ? recTag(options.journalRecName) : []), ...chosen];
   const lists: string[] = [];
   if (options.useMainList && options.mainList.trim()) lists.push(options.mainList.trim());
   if (options.fandomLists) {
@@ -440,7 +451,7 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
     ...(options.ficTags ? fic : []),
     ...(options.bookBookmarkTags ? bookmarked : []),
     ...(options.useBookTags ? typedTags(options.bookCustomTags) : []),
-    ...(options.bookRecTag && work.bookmark_rec ? ['rec'] : []),
+    ...(options.bookRecTag && work.bookmark_rec ? recTag(options.bookRecName) : []),
   ];
   return {
     rating: typeof rated === 'number' ? rated : null,

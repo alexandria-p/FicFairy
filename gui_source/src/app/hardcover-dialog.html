@@ -149,8 +149,11 @@
                 }
                 <label class="with-box">
                   <input type="checkbox" name="bookRecTag" [checked]="options().bookRecTag" (change)="set('bookRecTag', $any($event.target).checked)" />
-                  Add <code>rec</code> tag for recommended bookmarks
+                  Add a tag for recommended bookmarks
                 </label>
+                @if (options().bookRecTag) {
+                  <input class="text nested" type="text" name="bookRecName" aria-label="Tag for a recommended bookmark's book" [value]="options().bookRecName" (change)="set('bookRecName', $any($event.target).value.trim() || 'rec')" />
+                }
                 @if (!options().onlyNew) {
                   <label class="with-box">
                     <input type="checkbox" name="keepBookTags" [checked]="options().keepBookTags" (change)="set('keepBookTags', $any($event.target).checked)" />
@@ -217,8 +220,11 @@
                   }
                   <label class="with-box">
                     <input type="checkbox" name="journalRecTag" [checked]="options().journalRecTag" (change)="set('journalRecTag', $any($event.target).checked)" />
-                    Add <code>rec</code> tag for recommended bookmarks
+                    Add a tag for recommended bookmarks
                   </label>
+                  @if (options().journalRecTag) {
+                    <input class="text nested" type="text" name="journalRecName" aria-label="Tag for a recommended bookmark's journal entry" [value]="options().journalRecName" (change)="set('journalRecName', $any($event.target).value.trim() || 'rec')" />
+                  }
                   @if (!options().onlyNew) {
                     <label class="with-box">
                       <input type="checkbox" name="keepJournalTags" [checked]="options().keepJournalTags" (change)="set('keepJournalTags', $any($event.target).checked)" />
@@ -234,7 +240,7 @@
                   }
                   <p class="hint nested">
                     A fic gets a journal entry only when it has something chosen here to put in it: a comment, or tags.
-                    Its fandoms (and <code>rec</code>, if ticked) are added to every entry that is made, and all of it goes on the
+                    Its fandoms (and the tag for a recommended bookmark, if ticked) are added to every entry that is made, and all of it goes on the
                     same entry as the bookmark comment.
                   </p>
                   <label class="row">

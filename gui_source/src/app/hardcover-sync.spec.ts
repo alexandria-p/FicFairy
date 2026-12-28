@@ -283,6 +283,10 @@ describe('Hardcover sync', () => {
     expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true }).bookTags).toEqual(['rec']);
     expect(payloadFor(work('1'), { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true }).bookTags).toEqual([]);
     expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, ficTags: true, bookRecTag: true }).bookTags).toContain('rec');
+    // the tag is the reader's to name, on each
+    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, journalRecName: ' recommended ' }).tags).toContain('recommended');
+    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, journalRecName: 'recommended' }).tags).not.toContain('rec');
+    expect(payloadFor(rec, { ...DEFAULT_SYNC_OPTIONS, bookRecTag: true, bookRecName: 'must read' }).bookTags).toEqual(['must read']);
   });
 
   it("puts the fic's own AO3 tags on its journal entry only when asked", () => {
