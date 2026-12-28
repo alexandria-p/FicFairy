@@ -1,4 +1,4 @@
-**Sync with Hardcover** puts the fics in your FicFairy index on your [Hardcover](https://hardcover.app) profile: each one marked as read, rated from your bookmark tags if you like, with your bookmark comment in a reading journal entry (or its private notes, if you ask), and added to a list.
+**Sync with Hardcover** puts the fics in your FicFairy index on your [Hardcover](https://hardcover.app) profile: each one marked as read (or another status you choose), rated from your bookmark tags if you like, with your bookmark comment in a reading journal entry (or its private notes, if you ask), and added to a list.
 
 It is under **Advanced options** on the Works tab. It needs a Hardcover **supporter** or **librarian** account, because only those can add a book to Hardcover by its title - and most fics have to be added.
 
@@ -23,6 +23,8 @@ The first time, the window asks you to **Sign in with Hardcover**. You go to Har
   - *Make a journal entry even for a fic with no comment or tags* (off) - otherwise a fic gets a journal entry only when it has a comment to add, or bookmark tags to copy other than a rating or `rec`.
   - *Who can see your journal entries* - only you to begin with, or your followers, or everyone. Your comment and the entry's tags are seen by whoever can see the entry.
 - Journal entries already written are never taken away, whatever you choose later.
+- **Sets its status** in your library: *Read* to begin with, or *Want to Read*, *Currently Reading*, *Paused* or *Did Not Finish* - one status for every fic in the sync, chosen on the Library entries page. A fic already in your library is moved to it. If you then change a fic's status on Hardcover, syncing again leaves it, unless you choose a different status.
+- **Tags the book with the fic's own tags**, if you tick *Add the fic's own tags to the book's Tags on Hardcover* (off to begin with): its fandoms, relationships, characters and additional tags, added under *Genres, Moods & Tags* > *Tags* as your tags. Tags on a book are public - anyone sees them on its page. Tags you already gave the book are kept, and unticking it later takes none away.
 - **Adds it to your lists**: *Fanfiction* for every fic, *Fanfiction recs* for your recs, and a list per fandom if you ask. A list you already have with that name is used as it is. With *Make a list for each fandom* ticked, the Lists page lists every fandom among the fics being synced, with how many fics each has: untick one to give it no list (it is still tagged on the journal entry). This browser remembers what you unticked, so those fandoms start unticked next time; a fandom new to the sync starts ticked.
 - **Lists hold no comment.** A list only says which fics are on it. Your bookmark comment is in the fic's reading journal entry, and in its private notes if you tick *Put my bookmark comment in private notes* - both are on the fic's page in your Hardcover library, under your own entry for it.
 

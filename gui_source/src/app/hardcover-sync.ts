@@ -37,6 +37,15 @@ export const DEFAULT_FILING: Filing = { literary_type_id: 1, reading_format_id: 
 /** how many of Hardcover's fan fiction books are looked at to see how fan fiction is filed */
 const FILING_SAMPLE = 50;
 const STATUS_READ = 3;
+export type ReadingStatus = 1 | 2 | 3 | 4 | 5;
+/** the statuses a sync can set every fic to - Hardcover's own, in its order */
+export const READING_STATUSES: { id: ReadingStatus; label: string }[] = [
+  { id: 1, label: 'Want to Read' },
+  { id: 2, label: 'Currently Reading' },
+  { id: 3, label: 'Read' },
+  { id: 4, label: 'Paused' },
+  { id: 5, label: 'Did Not Finish' },
+];
 /** fields per request, below Hardcover's burst so a request is never refused for its size */
 const BATCH = 8;
 const LOOKUP_CHUNK = 50;
@@ -86,8 +95,15 @@ export interface SyncOptions {
   /** one tag on every journal note this sync writes, and its text - off to begin with */
   useEntryTag: boolean;
   entryTag: string;
+  /** the status every fic in the sync is set to in the library - Read to begin with */
+  status: ReadingStatus;
   rate: boolean;
   bookmarkTags: boolean;
+  /**
+   * the fic's own AO3 tags - fandoms, relationships, characters, additional tags - as your tags on
+   * its Hardcover book (Genres, Moods & Tags > Tags); off to begin with, as book tags are public
+   */
+  ficTags: boolean;
   create: boolean;
   createOrder: CreateOrder;
   entryPrivacy: Privacy;
@@ -112,7 +128,9 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   useEntryTag: false,
   entryTag: 'fic',
   rate: true,
+  status: STATUS_READ,
   bookmarkTags: false,
+  ficTags: false,
   create: true,
   createOrder: 'recs-rated-newest',
   entryPrivacy: 3,
@@ -325,6 +343,13 @@ export function filingFrom(
   };
 }
 
+/** a tag as Hardcover takes it on a book: its name, its category (Genre, Mood, Tag...) and whether it spoils */
+interface BookTag {
+  tag: string;
+  category: string;
+  spoiler: boolean;
+}
+
 export interface Payload {
   rating: number | null;
   ratingConflict: boolean;
@@ -334,6 +359,21 @@ export interface Payload {
   entry: string | null;
   tags: string[];
   lists: string[];
+  /** the fic's own tags for its Hardcover book; null when not asked for */
+  bookTags: string[] | null;
+}
+
+/** how a status is said in a sync's line - `read` as it always was */
+function statusWord(status: ReadingStatus): string {
+  return status === STATUS_READ ? 'read' : (READING_STATUSES.find((s) => s.id === status)?.label.toLowerCase() ?? 'status');
+}
+
+/** a fic's own AO3 tags, in AO3's order: fandoms, relationships, characters, then additional tags */
+export function ficTagsOf(work: Bookmark): string[] {
+  const t = work.tags;
+  const all = [...(work.fandoms ?? []), ...(t?.relationships ?? []), ...(t?.characters ?? []), ...(t?.additional ?? [])];
+  const seen = new Set<string>();
+  return all.map((tag) => tag.trim()).filter((tag) => tag && !seen.has(norm(tag)) && !!seen.add(norm(tag)));
 }
 
 export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
@@ -366,6 +406,7 @@ export function payloadFor(work: Bookmark, options: SyncOptions): Payload {
     entry: journal ? text : null,
     tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
     lists: [...new Set(lists)],
+    bookTags: options.ficTags ? ficTagsOf(work) : null,
   };
 }
 
@@ -387,6 +428,10 @@ function fieldPrints(payload: Payload, options: SyncOptions): Record<string, str
     privacy: fingerprint(options.entryPrivacy),
     journal: fingerprint(payload.entry === null ? null : [payload.entry, payload.tags, options.journalPrivacy]),
     lists: fingerprint([payload.lists, options.listPrivacy]),
+    // only when asked for: a new key would change every fic's fingerprint and send them all again
+    ...(payload.bookTags === null ? {} : { ficTags: fingerprint(payload.bookTags) }),
+    // Read, as every sync before the choice was, adds nothing - or every fic would be sent again
+    ...((options.status ?? STATUS_READ) === STATUS_READ ? {} : { status: fingerprint(options.status) }),
   };
 }
 
@@ -552,6 +597,10 @@ export class HardcoverSync {
   private file!: SyncFile;
   private filing: Filing | null = null;
   private readonly result: SyncResult;
+  /** the status every fic is set to - Read for options saved before the choice */
+  private get status(): ReadingStatus {
+    return READING_STATUSES.some((s) => s.id === this.options.status) ? this.options.status : STATUS_READ;
+  }
 
   constructor(
     private readonly api: HardcoverApi,
@@ -902,8 +951,9 @@ export class HardcoverSync {
       const entries = await this.userBooks(ids);
       const notes = await this.notes(group, ids);
       const listed = await this.listed(ids, [...lists.values()]);
+      const tagged = await this.bookTagsOf(group, books, payloads);
       for (const work of group) {
-        await this.syncOne(work, books.get(work.id!)!, payloads.get(work.id!)!, entries, notes, listed, lists, batch);
+        await this.syncOne(work, books.get(work.id!)!, payloads.get(work.id!)!, entries, notes, listed, lists, batch, tagged);
       }
       await batch.flush();
       done += group.length;
@@ -965,6 +1015,33 @@ export class HardcoverSync {
   }
 
   /** what is on the sync's lists already, so nothing is added twice */
+  /**
+   * the tags this account already gave each book whose fic tags are to be sent, so sending ours
+   * keeps them - only for the fics whose tags changed since they were last sent
+   */
+  private async bookTagsOf(group: Bookmark[], books: Map<string, Found>, payloads: Map<string, Payload>): Promise<Map<number, BookTag[]>> {
+    const found = new Map<number, BookTag[]>();
+    const ids = group
+      .filter((w) => {
+        const tags = payloads.get(w.id!)!.bookTags;
+        return tags !== null && this.file.works[w.id!]?.fields?.['ficTags'] !== fingerprint(tags);
+      })
+      .map((w) => books.get(w.id!)!.id);
+    if (!ids.length) return found;
+    type Row = { taggable_id: number; spoiler: boolean; tag: { tag: string; tag_category: { category: string } | null } | null };
+    const data = await this.api.query<{ taggings: Row[] }>(
+      'query ($me: Int!, $ids: [bigint!]) { taggings(where: {user_id: {_eq: $me}, taggable_type: {_eq: "Book"}, taggable_id: {_in: $ids}}, limit: 1000) { taggable_id spoiler tag { tag tag_category { category } } } }',
+      { me: this.account.id, ids },
+    );
+    for (const row of data.taggings ?? []) {
+      if (!row.tag?.tag || !row.tag.tag_category?.category) continue;
+      const id = Number(row.taggable_id);
+      found.set(id, [...(found.get(id) ?? []), { tag: row.tag.tag, category: row.tag.tag_category.category, spoiler: !!row.spoiler }]);
+    }
+    for (const id of ids) if (!found.has(id)) found.set(id, []);
+    return found;
+  }
+
   private async listed(bookIds: number[], listIds: number[]): Promise<Map<string, number>> {
     const found = new Map<string, number>();
     if (!listIds.length) return found;
@@ -986,6 +1063,7 @@ export class HardcoverSync {
     listed: Map<string, number>,
     lists: Map<string, number>,
     batch: Batch,
+    tagged: Map<number, BookTag[]> = new Map(),
   ): Promise<void> {
     const id = work.id!;
     const record = this.track(id, { book_id: book.id, slug: book.slug || this.file.works[id]?.slug || '' });
@@ -1007,7 +1085,7 @@ export class HardcoverSync {
       await batch.add(
         `insert_user_book(object: ${gql({
           book_id: book.id,
-          status_id: STATUS_READ,
+          status_id: this.status,
           rating: payload.rating ?? undefined,
           private_notes: payload.notes || undefined,
           privacy_setting_id: this.options.entryPrivacy,
@@ -1022,16 +1100,19 @@ export class HardcoverSync {
           record.user_book_id = Number(result['id']);
         },
       );
-      changed.push('read');
+      changed.push(statusWord(this.status));
       if (payload.rating !== null) changed.push('rating');
       if (payload.notes) changed.push('notes');
     } else {
       record.user_book_id = entry.id;
       const object: Record<string, unknown> = {};
-      // never set Read again on an entry that says it: that would read as reading it twice
-      if (entry.status_id !== STATUS_READ) {
-        object['status_id'] = STATUS_READ;
-        changed.push('read');
+      // never set a status again on an entry that has it: Read twice would read as reading it twice.
+      // Read is set on any entry not Read, as it always was; another status only when it was just
+      // chosen, so moving a fic on Hardcover by hand is kept
+      const status = this.status;
+      if (entry.status_id !== status && (status === STATUS_READ || changedSince('status'))) {
+        object['status_id'] = status;
+        changed.push(statusWord(status));
       }
       if (changedSince('rating') && payload.rating !== null && Number(entry.rating) !== payload.rating) {
         object['rating'] = payload.rating;
@@ -1086,6 +1167,21 @@ export class HardcoverSync {
           (_result, error) => fail('journal note')(error),
         );
         changed.push('note');
+      }
+    }
+
+    // the fic's own tags on its book: ours added to whatever this account tagged it with already,
+    // since sending tags sets the account's tags on the book - never taken away when turned off
+    if (payload.bookTags !== null && changedSince('ficTags') && tagged.has(book.id)) {
+      const kept = tagged.get(book.id)!;
+      const have = new Set(kept.map((t) => `${norm(t.category)}:${norm(t.tag)}`));
+      const added = payload.bookTags.filter((tag) => !have.has(`tag:${norm(tag)}`));
+      if (added.length) {
+        const tags = [...kept, ...added.map((tag) => ({ tag, category: 'Tag', spoiler: false }))];
+        await batch.add(`upsert_tags(id: ${book.id}, type: "Book", tags: ${gql(tags)}) { tags { tag } }`, (_result, error) =>
+          fail('book tags')(error),
+        );
+        changed.push('tags');
       }
     }
 

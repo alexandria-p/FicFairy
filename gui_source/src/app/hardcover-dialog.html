@@ -89,7 +89,20 @@
               @case (2) {
             <fieldset>
               <legend>Library entries</legend>
-              <p class="hint">Each fic goes into your Hardcover library as <strong>Read</strong>.</p>
+              <label class="row">
+                Status for every fic in this sync
+                <select name="status" (change)="setStatus($any($event.target).value)">
+                  @for (choice of statuses; track choice.id) {
+                    <option [value]="choice.id" [selected]="options().status === choice.id">{{ choice.label }}</option>
+                  }
+                </select>
+              </label>
+              <p class="hint nested">
+                Each fic goes into your Hardcover library as <strong>{{ statusLabel() }}</strong>.
+                @if (options().status !== 3) {
+                  A fic already in your library is moved to it; syncing again does not move it back if you change it on Hardcover.
+                }
+              </p>
               <label class="with-box">
                 <input type="checkbox" name="rate" [checked]="options().rate" (change)="set('rate', $any($event.target).checked)" />
                 Rate from bookmark tags
@@ -103,6 +116,17 @@
                 Add the bookmark comment to the library entry's private notes
               </label>
               <p class="hint nested">Only you can see private notes. Notes you already wrote there are replaced.</p>
+              <label class="with-box">
+                <input type="checkbox" name="ficTags" [checked]="options().ficTags" (change)="set('ficTags', $any($event.target).checked)" />
+                Add the fic's own tags to the book's Tags on Hardcover
+              </label>
+              @if (options().ficTags) {
+                <p class="hint nested fic-tags-hint">
+                  Its fandoms, relationships, characters and additional tags from AO3, added to <em>Genres, Moods &amp; Tags</em> under
+                  <em>Tags</em> as yours. Tags on a book are public: everyone sees them on its page. Tags you already gave the book are
+                  kept, and unticking this later takes none away.
+                </p>
+              }
               <label class="row">
                 Who can see your library entries
                 <select name="entryPrivacy" (change)="setPrivacy('entryPrivacy', $any($event.target).value)">

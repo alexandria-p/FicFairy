@@ -8,6 +8,8 @@ import {
   HardcoverSync,
   PRIVACY,
   Privacy,
+  READING_STATUSES,
+  ReadingStatus,
   SyncOptions,
   SyncResult,
   fandomsAmong,
@@ -72,6 +74,8 @@ export class HardcoverDialog {
 
   protected readonly membershipUrl = MEMBERSHIP_URL;
   protected readonly privacy = PRIVACY;
+  protected readonly statuses = READING_STATUSES;
+  protected readonly statusLabel = computed(() => READING_STATUSES.find((s) => s.id === this.options().status)?.label ?? 'Read');
   protected readonly dailyLimit = DAILY_NEW_BOOKS;
   protected readonly options = signal<SyncOptions>(savedOptions());
   protected readonly stage = signal<Stage>('options');
@@ -98,7 +102,7 @@ export class HardcoverDialog {
       o.create
         ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`
         : "Fics not on Hardcover are left out - none are added to Hardcover's database.",
-      `Each is marked Read in your library, visible to ${seen(o.entryPrivacy)}.`,
+      `Each is marked ${this.statusLabel()} in your library, visible to ${seen(o.entryPrivacy)}.`,
       o.rate ? 'Rated from your bookmark rating tags.' : 'No rating is sent.',
     ];
     if (o.journal) {
@@ -119,6 +123,7 @@ export class HardcoverDialog {
     } else {
       lines.push('No journal entries.');
     }
+    if (o.ficTags) lines.push("Each fic's own AO3 tags are added to its book's Tags on Hardcover, which everyone can see.");
     lines.push(o.notesComment ? "Your bookmark comment goes in each fic's private notes." : 'Private notes are left as they are.');
     const lists = [
       o.useMainList && o.mainList.trim() ? `every fic added to "${o.mainList.trim()}" list on Hardcover` : '',
@@ -251,6 +256,11 @@ export class HardcoverDialog {
 
   protected setPrivacy(key: 'entryPrivacy' | 'journalPrivacy' | 'listPrivacy', value: string): void {
     this.set(key, Number(value) as Privacy);
+  }
+
+  protected setStatus(value: string): void {
+    const status = Number(value) as ReadingStatus;
+    if (READING_STATUSES.some((s) => s.id === status)) this.set('status', status);
   }
 
   protected setOrder(value: string): void {

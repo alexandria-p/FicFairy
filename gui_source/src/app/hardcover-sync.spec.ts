@@ -14,6 +14,7 @@ import {
   gql,
   isSyncFile,
   payloadFor,
+  ficTagsOf,
   ratingFromTags,
   sameBook,
   syncFilePath,
@@ -73,6 +74,8 @@ class FakeHardcover {
   lists: { id: number; name: string }[] = [];
   listBooks: { id: number; list_id: number; book_id: number }[] = [];
   categoryAfterUpdate = FAN_FICTION;
+  /** tags this account already gave books */
+  taggings: { taggable_id: number; spoiler: boolean; tag: { tag: string; tag_category: { category: string } } }[] = [];
   private next = 1000;
 
   async query<T>(query: string, variables: Record<string, unknown> = {}, cost = 1): Promise<T> {
@@ -114,6 +117,10 @@ class FakeHardcover {
     }
     if (query.includes('reading_journals(where')) return { reading_journals: [] };
     if (query.includes('list_books(where')) return { list_books: this.listBooks };
+    if (query.includes('taggings(where')) {
+      const ids = variables['ids'] as number[];
+      return { taggings: this.taggings.filter((t) => ids.includes(t.taggable_id)) };
+    }
     if (query.startsWith('mutation')) {
       const data: Record<string, unknown> = {};
       const fields = [...query.matchAll(/(m\d+): (\w+)\(/g)];
@@ -435,6 +442,66 @@ describe('Hardcover sync', () => {
     const result = await sync(fake, store).run([work('1')]);
     expect(result.unchanged).toBe(1);
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it("adds the fic's own tags to its book only when asked, keeping the tags the account gave it, and once", async () => {
+    const fake = new FakeHardcover();
+    fake.books = [{ id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] }];
+    fake.taggings = [
+      { taggable_id: 1, spoiler: false, tag: { tag: 'Romance', tag_category: { category: 'Genre' } } },
+      { taggable_id: 1, spoiler: false, tag: { tag: 'fluff', tag_category: { category: 'Tag' } } },
+    ];
+    const store = new MemoryStore();
+    await sync(fake, store).run([work('1')]);
+    expect(fake.inserted('upsert_tags')).toBe(0);
+    expect(fake.requests.some((r) => r.query.includes('taggings('))).toBe(false);
+
+    fake.requests = [];
+    const lines: string[] = [];
+    await sync(fake, store, { ficTags: true }, lines).run([work('1')]);
+    const upsert = fake.mutations.find((q) => q.includes('upsert_tags('))!;
+    expect(upsert).toContain('upsert_tags(id: 1, type: "Book"');
+    for (const tag of ['Romance', 'Heated Rivalry', 'A/B', 'A', 'B']) expect(upsert).toContain(`tag: "${tag}"`);
+    // the account's own Fluff is kept as it was, not sent twice
+    expect(upsert.match(/luff/g)).toHaveLength(1);
+    // the rating, warnings and categories are not tags
+    expect(upsert).not.toContain('Explicit');
+    expect(upsert).not.toContain('M/M');
+    expect(lines.find((l) => l.startsWith('work 1:'))).toContain('tags');
+
+    fake.requests = [];
+    expect((await sync(fake, store, { ficTags: true }).run([work('1')])).unchanged).toBe(1);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('sets every fic to the status chosen, once - and Read, the default, changes no fingerprint', async () => {
+    const fake = new FakeHardcover();
+    fake.books = [
+      { id: 1, slug: 'fic-1', title: 'Fic 1', authors: ['author1'] },
+      { id: 2, slug: 'fic-2', title: 'Fic 2', authors: ['author2'] },
+    ];
+    fake.userBooks = [{ id: 50, book_id: 1, status_id: 3, rating: null, private_notes: null, privacy_setting_id: 3 }];
+    const store = new MemoryStore();
+    await sync(fake, store, { status: 4 }).run([work('1'), work('2')]);
+    expect(fake.mutations.find((q) => q.includes('insert_user_book('))).toContain('status_id: 4');
+    expect(fake.mutations.find((q) => q.includes('update_user_book('))).toContain('update_user_book(id: 50, object: {status_id: 4}');
+    // moved back by hand on Hardcover: a sync with nothing new to say leaves it
+    fake.userBooks[0].status_id = 3;
+    fake.requests = [];
+    const lines: string[] = [];
+    await sync(fake, store, { status: 4, rate: false }, lines).run([work('1')]);
+    expect(fake.inserted('update_user_book')).toBe(0);
+
+    // Read adds nothing to what was sent, so a library synced before the choice is not sent again
+    const read = new MemoryStore();
+    await sync(fake, read).run([work('1')]);
+    fake.requests = [];
+    expect((await sync(fake, read, { status: 3 }).run([work('1')])).unchanged).toBe(1);
+  });
+
+  it("lists a fic's own tags in AO3's order, each once", () => {
+    expect(ficTagsOf(work('1', { fandoms: ['Heated Rivalry', 'heated rivalry'] }))).toEqual(['Heated Rivalry', 'A/B', 'A', 'B', 'Fluff']);
+    expect(payloadFor(work('1'), DEFAULT_SYNC_OPTIONS).bookTags).toBeNull();
   });
 
   it("fetches a synced fic's book page address when it was saved without one - and asks nothing once known", async () => {
