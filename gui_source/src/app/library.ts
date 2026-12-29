@@ -1,5 +1,5 @@
 import { isSyncFile } from './hardcover-sync';
-import { hasWorkSkin, shownWork, withSavedSkin } from './skin-html';
+import { hasWorkSkin, shownWork, withSavedSkin, withoutScripts } from './skin-html';
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import {
   Bookmark,
@@ -661,17 +661,24 @@ export class Library {
         // the reading skin - only what is shown; a file that cannot be read as text is shown as it
         // is, never not at all
         if (format === 'html') {
+          let text: string;
           try {
-            let text = await read.text();
+            text = await read.text();
+          } catch {
+            // never shown unchecked: a work that cannot be read as text cannot be made safe
+            tab?.close();
+            return;
+          }
+          try {
             // a work whose html was current when a run fetched its skin has it saved beside
             // the works instead of in the file
             if (!hasWorkSkin(text)) text = withSavedSkin(text, await this.savedSkin(copy));
-            if (skin || hasWorkSkin(text)) {
-              blob = new Blob([shownWork(text, skin, this.layerReadingSkin())], { type: read.type });
-            }
+            if (skin || hasWorkSkin(text)) text = shownWork(text, skin, this.layerReadingSkin());
           } catch {
-            blob = read;
+            // shown without its skins, but never without the script block below
           }
+          // every html work, skinned or not - see withoutScripts
+          blob = new Blob([withoutScripts(text)], { type: 'text/html' });
         }
         const url = URL.createObjectURL(blob);
         if (tab) tab.location.href = url;

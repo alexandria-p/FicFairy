@@ -234,3 +234,24 @@ export function shownWork(html: string, readingSkin: string, layer = true): stri
   return readingSkin ? withReadingSkin(html, readingSkin) : html;
 }
 
+
+/**
+ * No script in a work shown from the library ever runs. A work is opened from a blob, which
+ * shares this page's origin - so a script in it would run as FicFairy, able to read the Hardcover
+ * and Dropbox sign-ins and the saved passcode. AO3 strips scripts from works, but a file brought
+ * into the library can come from anywhere. A Content-Security-Policy `meta` in the head blocks
+ * every script (inline handlers and `javascript:` links included), plugins and a moved `base`;
+ * pictures and styles still load, so work skins look as they should.
+ */
+export const NO_SCRIPTS_POLICY = "script-src 'none'; object-src 'none'; base-uri 'none'";
+const NO_SCRIPTS_META = `<meta http-equiv="Content-Security-Policy" content="${NO_SCRIPTS_POLICY}">`;
+
+export function withoutScripts(html: string): string {
+  // first thing in the head, so it is in force before anything the work itself says; after a
+  // doctype, never before one (that would put the page in quirks mode)
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+  if (head) return html.slice(0, head.index + head[0].length) + NO_SCRIPTS_META + html.slice(head.index + head[0].length);
+  const opening = /<html(\s[^>]*)?>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
+  const at = opening ? opening.index + opening[0].length : 0;
+  return `${html.slice(0, at)}<head>${NO_SCRIPTS_META}</head>${html.slice(at)}`;
+}
