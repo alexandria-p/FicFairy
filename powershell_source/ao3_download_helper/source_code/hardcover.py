@@ -499,11 +499,16 @@ def plain_text(html: Any) -> str:
     return js_trim(text)
 
 
+# what AO3 shows in place of the summary of a work in a collection marked Unrevealed - not the fic's
+UNREVEALED_SUMMARY = 'This is part of an ongoing challenge and will be revealed soon!'
+
+
 def description_for(work: dict) -> str:
     """A made book's description: the summary, a blank line, then `(<fandoms> fanfiction)`."""
 
     fandoms = ', '.join(js_string(f) if f is not None else '' for f in _list(work.get('fandoms')))
     summary = plain_text(work.get('summary') or '')
+    if norm(summary) == norm(UNREVEALED_SUMMARY): summary = ''
     tail = f'({fandoms} fanfiction)' if fandoms else '(Fanfiction)'
     return f'{summary}\n\n{tail}' if summary else tail
 
@@ -871,7 +876,8 @@ def same_book(title: str, authors: Iterable[str], work: dict) -> bool:
     """The same fic: the same title, and an author in common (or neither has one)."""
 
     if norm(_text(title)) != norm(_text(work.get('title'))): return False
-    mine = {n for n in (norm(_text(a)) for a in _list(work.get('authors'))) if n}
+    # an anonymous fic's book is made with no author at all (`_make_book`), so Anonymous is no author here too
+    mine = {n for n in (norm(_text(a)) for a in _list(work.get('authors'))) if n and n != norm('Anonymous')}
     theirs = [n for n in (norm(_text(a)) for a in authors) if n]
     if not mine or not theirs: return not mine and not theirs
     return any(name in mine for name in theirs)
@@ -1389,6 +1395,9 @@ class HardcoverSync:
                 batch.add(f"update_book(id: {js_string(record['book_id'])}, book: {gql({'dto': dto})}) {{ errors book {{ id }} }}",
                           self._described(work, record, dto, counts))
         batch.flush()
+        # said even when nothing needed changing, so a check that found every book in order is seen to have run
+        n = len(targets)
+        self.report.line(f"Checked {n} {'book' if n == 1 else 'books'} already on Hardcover for a description, the Fan Fiction category and a series.")
         if counts['described']:
             n = counts['described']
             self.report.line(f"{n} {'book' if n == 1 else 'books'} already on Hardcover had no description - added the fic's.")
@@ -1397,6 +1406,8 @@ class HardcoverSync:
         if counts['filed']:
             n = counts['filed']
             self.report.line(f"{n} {'book' if n == 1 else 'books'} already on Hardcover moved into the Fan Fiction category.")
+        if not (counts['described'] or counts['filed'] or joined):
+            self.report.line('Every one of them was already filed as it should be - nothing changed.')
 
     def _described(self, work: dict, record: dict, dto: dict, counts: dict) -> Callable[[dict | None, str], None]:
         def done(answer: dict | None, error: str) -> None:
