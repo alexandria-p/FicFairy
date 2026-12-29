@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { HARDCOVER_SCOPES, HardcoverBrowser, HardcoverSession, isHardcoverReturn } from './hardcover';
+import { HARDCOVER_SCOPES, HardcoverBrowser, HardcoverSession, SignInNews, isHardcoverReturn } from './hardcover';
 import { HelperConnection, readPageConfig } from './helper-connection';
 import { Jobs } from './jobs';
 
@@ -33,6 +33,25 @@ class FakeBrowser extends HardcoverBrowser {
   }
   override redirect(url: string): void {
     this.redirectedTo = url;
+  }
+  /** a tab is opened unless a test says the browser blocks it */
+  tabsBlocked = true;
+  tabOpenedAt = '';
+  told: SignInNews[] = [];
+  closed = false;
+  heard: ((news: SignInNews) => void) | null = null;
+  override openTab(): { go(url: string): void; close(): void } | null {
+    if (this.tabsBlocked) return null;
+    return { go: (url) => (this.tabOpenedAt = url), close: () => undefined };
+  }
+  override closeThisTab(): void {
+    this.closed = true;
+  }
+  override tell(news: SignInNews): void {
+    this.told.push(news);
+  }
+  override listen(heard: (news: SignInNews) => void): void {
+    this.heard = heard;
   }
   override replaceUrl(url: string): void {
     this.url = new URL(url, this.url).toString();
@@ -127,6 +146,63 @@ describe('Hardcover sign-in', () => {
     expect(browser.calls).toHaveLength(0);
     expect(browser.stored.get('hardcover-session')).toMatchObject({ sealed: 'SEALED-1', account: READER });
     expect(JSON.stringify([...browser.stored.values()])).not.toMatch(/refresh|access/i);
+  });
+
+  describe('in a tab of its own', () => {
+    it('opens Hardcover in a new tab and leaves this page where it is', async () => {
+      browser.tabsBlocked = false;
+      await session.signIn();
+      expect(browser.redirectedTo).toBe('');
+      expect(new URL(browser.tabOpenedAt).origin).toBe('https://hardcover.app');
+      expect(session.inOtherTab()).toBe(true);
+      expect(JSON.parse(browser.pending).tab).toBe(true);
+    });
+
+    it('finishes in the new tab, tells the tab that started it, and closes', async () => {
+      browser.tabsBlocked = false;
+      jobs.hardcoverSignIn = async () => ({ sealed: 'SEALED-1', account: READER });
+      await comeBack({ code: 'c1', iss: 'https://api.hardcover.app' });
+      expect(browser.told).toEqual([{ signedIn: true, error: '' }]);
+      expect(browser.closed).toBe(true);
+    });
+
+    it('tells the tab that started it when the sign-in failed, and why', async () => {
+      browser.tabsBlocked = false;
+      jobs.hardcoverSignIn = async () => {
+        throw new Error('not found');
+      };
+      await comeBack({ code: 'c1', iss: 'https://api.hardcover.app' });
+      expect(browser.told).toEqual([{ signedIn: false, error: 'Could not finish signing in to Hardcover. not found' }]);
+    });
+
+    it('takes the sign-in the other tab kept as soon as it hears, or when shown again', async () => {
+      browser.tabsBlocked = false;
+      await session.signIn();
+      // shown again before the other tab is done: nothing yet, still waiting
+      await browser.heard!({ signedIn: false, error: '' });
+      expect(session.inOtherTab()).toBe(true);
+      browser.stored.set('hardcover-session', { sealed: 'SEALED-1', account: READER });
+      await browser.heard!({ signedIn: true, error: '' });
+      expect(session.status()).toBe('signed-in');
+      expect(session.account()).toMatchObject(READER);
+      expect(session.inOtherTab()).toBe(false);
+    });
+
+    it('shows what went wrong in the other tab', async () => {
+      browser.tabsBlocked = false;
+      await session.signIn();
+      await browser.heard!({ signedIn: false, error: 'Hardcover sign-in was cancelled.' });
+      expect(session.error()).toBe('Hardcover sign-in was cancelled.');
+      expect(session.inOtherTab()).toBe(false);
+    });
+
+    it('goes to Hardcover in this tab where a new one is blocked, and closes nothing on the way back', async () => {
+      jobs.hardcoverSignIn = async () => ({ sealed: 'SEALED-1', account: READER });
+      await comeBack({ code: 'c1', iss: 'https://api.hardcover.app' });
+      expect(browser.redirectedTo).not.toBe('');
+      expect(browser.told).toEqual([]);
+      expect(browser.closed).toBe(false);
+    });
   });
 
   it('refuses a code that did not come from Hardcover, or from this tab', async () => {

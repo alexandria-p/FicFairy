@@ -48,6 +48,8 @@ export const HARDCOVER_SCOPES = [
 const SESSION_KEY = 'hardcover-session';
 const PENDING_KEY = 'ao3.hardcoverPending';
 const LOCK_NAME = 'ficfairy-hardcover-refresh';
+/** how the tab that finished signing in tells the tab that started it */
+const CHANNEL_NAME = 'ficfairy-hardcover-sign-in';
 
 export type HardcoverStatus = 'unconfigured' | 'signed-out' | 'signing-in' | 'signed-in';
 
@@ -81,6 +83,14 @@ interface Pending {
   verifier: string;
   state: string;
   redirectUri: string;
+  /** started from another tab, which this one tells and then closes itself */
+  tab?: boolean;
+}
+
+/** what the tab that finished signing in tells the tab that started it */
+export interface SignInNews {
+  signedIn: boolean;
+  error: string;
 }
 
 /** A failed Hardcover call, with what Hardcover said when it said anything. */
@@ -113,6 +123,49 @@ export class HardcoverBrowser {
     location.assign(url);
   }
 
+  /**
+   * A new tab, opened now - before anything is awaited, or a phone's browser takes it for a
+   * pop-up and blocks it - to be sent to Hardcover once the address is ready. null when blocked.
+   */
+  openTab(): { go(url: string): void; close(): void } | null {
+    const tab = window.open('', '_blank');
+    if (!tab) return null;
+    return {
+      go: (url) => {
+        tab.location.href = url;
+      },
+      close: () => tab.close(),
+    };
+  }
+
+  /** close this tab - allowed for one a script opened, as the sign-in tab is */
+  closeThisTab(): void {
+    window.close();
+  }
+
+  /** tell the other tabs of this page how a sign-in ended */
+  tell(news: SignInNews): void {
+    try {
+      const channel = new BroadcastChannel(CHANNEL_NAME);
+      channel.postMessage(news);
+      channel.close();
+    } catch {
+      // no BroadcastChannel: the tab that started it looks again when it is shown
+    }
+  }
+
+  /** hear how a sign-in in another tab ended */
+  listen(heard: (news: SignInNews) => void): void {
+    try {
+      new BroadcastChannel(CHANNEL_NAME).onmessage = (event) => heard(event.data as SignInNews);
+    } catch {
+      // as above
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') heard({ signedIn: false, error: '' });
+    });
+  }
+
   replaceUrl(url: string): void {
     history.replaceState(history.state, '', url);
   }
@@ -140,9 +193,10 @@ export class HardcoverBrowser {
     return locks.request(LOCK_NAME, work) as Promise<T>;
   }
 
+  // localStorage, not sessionStorage: the sign-in finishes in a tab of its own
   getPending(): string {
     try {
-      return sessionStorage.getItem(PENDING_KEY) ?? '';
+      return localStorage.getItem(PENDING_KEY) ?? '';
     } catch {
       return '';
     }
@@ -150,7 +204,7 @@ export class HardcoverBrowser {
 
   setPending(value: string): void {
     try {
-      sessionStorage.setItem(PENDING_KEY, value);
+      localStorage.setItem(PENDING_KEY, value);
     } catch {
       // a private window - the sign-in fails on the way back and says so
     }
@@ -158,7 +212,7 @@ export class HardcoverBrowser {
 
   clearPending(): void {
     try {
-      sessionStorage.removeItem(PENDING_KEY);
+      localStorage.removeItem(PENDING_KEY);
     } catch {
       // nothing to clean up
     }
@@ -202,10 +256,14 @@ export class HardcoverSession {
   readonly account = signal<HardcoverAccount | null>(null);
   readonly error = signal('');
   readonly configured = computed(() => !!this.clientId());
+  /** the sign-in was started in a tab of its own, not finished yet */
+  readonly inOtherTab = signal(false);
+  private listening = false;
 
   /** Called at startup: finishes a sign-in coming back from Hardcover, or picks up the last one. */
   async restore(): Promise<void> {
     if (!this.configured()) return;
+    this.listenForOtherTab();
     if (this.browser.getPending() && isHardcoverReturn(this.browser.currentUrl())) {
       await this.completeSignIn();
       return;
@@ -295,16 +353,22 @@ export class HardcoverSession {
     });
   }
 
-  /** Leave for Hardcover to sign in. The page comes back to `restore`. */
+  /**
+   * Sign in to Hardcover in a tab of its own, so this page stays as it is: the new tab comes back
+   * from Hardcover to `restore`, finishes, tells this one (`listenForOtherTab`) and closes. Where
+   * the browser will not open a tab, this one goes to Hardcover and comes back instead.
+   */
   async signIn(): Promise<void> {
     if (!this.configured()) return;
     this.error.set('');
+    this.listenForOtherTab();
+    const tab = this.browser.openTab();
     const verifier = base64url(this.browser.random(64));
     const state = base64url(this.browser.random(16));
     // the page's own address with no query: it has to be a registered redirect uri exactly
     const here = new URL(this.browser.currentUrl());
     const redirectUri = here.origin + here.pathname;
-    this.browser.setPending(JSON.stringify({ verifier, state, redirectUri } satisfies Pending));
+    this.browser.setPending(JSON.stringify({ verifier, state, redirectUri, ...(tab ? { tab: true } : {}) } satisfies Pending));
     const url = new URL(AUTHORIZE_URL);
     url.search = new URLSearchParams({
       client_id: this.clientId(),
@@ -315,8 +379,41 @@ export class HardcoverSession {
       code_challenge: base64url(new Uint8Array(await this.browser.sha256(verifier))),
       code_challenge_method: 'S256',
     }).toString();
+    if (tab) {
+      this.visit.note('Hardcover: sign-in opened in a new tab');
+      this.inOtherTab.set(true);
+      tab.go(url.toString());
+      return;
+    }
     this.visit.note('Hardcover: left to sign in');
     this.browser.redirect(url.toString());
+  }
+
+  /** stop waiting on the other tab - the reader closed it, or wants to start again */
+  cancelOtherTab(): void {
+    this.inOtherTab.set(false);
+  }
+
+  /**
+   * How a sign-in in another tab ended - or, when this tab is shown again, whether one did: the
+   * sealed sign-in is read from this browser's storage, which both tabs share.
+   */
+  private listenForOtherTab(): void {
+    if (this.listening) return;
+    this.listening = true;
+    this.browser.listen(async (news) => {
+      if (!this.inOtherTab() && !news.signedIn && !news.error) return;
+      const session = await this.browser.load<StoredSession>(SESSION_KEY);
+      if (session?.sealed && !session.lentTo) {
+        this.account.set(session.account);
+        this.status.set('signed-in');
+        this.error.set('');
+        this.inOtherTab.set(false);
+      } else if (news.error) {
+        this.error.set(news.error);
+        this.inOtherTab.set(false);
+      }
+    });
   }
 
   /**
@@ -399,17 +496,16 @@ export class HardcoverSession {
     this.browser.replaceUrl(url.pathname + (params.toString() ? `?${params}` : '') + url.hash);
 
     if (denied) {
-      this.error.set(
-        denied === 'access_denied'
-          ? 'Hardcover sign-in was cancelled.'
-          : `Hardcover would not sign you in: ${description || denied}`,
+      this.finishedHere(
+        pending,
+        denied === 'access_denied' ? 'Hardcover sign-in was cancelled.' : `Hardcover would not sign you in: ${description || denied}`,
       );
       return;
     }
     if (!pending || !code) return;
-    // the two checks that make the code one to trust: this tab's own sign-in, from Hardcover
+    // the two checks that make the code one to trust: this page's own sign-in, from Hardcover
     if (state !== pending.state || issuer !== HARDCOVER_ISSUER) {
-      this.error.set('That Hardcover sign-in did not come from this page. Please try again.');
+      this.finishedHere(pending, 'That Hardcover sign-in did not come from this page. Please try again.');
       return;
     }
     this.status.set('signing-in');
@@ -425,10 +521,23 @@ export class HardcoverSession {
       this.account.set(account);
       this.status.set('signed-in');
       this.visit.note('Hardcover: signed in');
+      this.finishedHere(pending, '');
     } catch (error) {
       await this.forget();
-      this.error.set(`Could not finish signing in to Hardcover. ${error instanceof Error ? error.message : ''}`.trim());
+      this.finishedHere(pending, `Could not finish signing in to Hardcover. ${error instanceof Error ? error.message : ''}`.trim());
     }
+  }
+
+  /**
+   * Say how the sign-in ended: here, and to the tab that started it when it was started in
+   * another - this tab, opened only to sign in, then closes. Where the browser keeps it open, it
+   * shows the Hardcover window saying the same.
+   */
+  private finishedHere(pending: Pending | null, error: string): void {
+    this.error.set(error);
+    if (!pending?.tab) return;
+    this.browser.tell({ signedIn: !error, error });
+    this.browser.closeThisTab();
   }
 
   private readPending(): Pending | null {
