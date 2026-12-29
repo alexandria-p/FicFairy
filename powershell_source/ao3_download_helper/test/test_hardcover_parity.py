@@ -115,6 +115,14 @@ def said_now(line: str) -> str:
     return f"None of the {n} {'fic is' if n == 1 else 'fics are'} on Hardcover yet."
 
 
+def not_said_by_the_page(line: str) -> bool:
+    """The helper's own account of its check of books already on Hardcover - totals and each book put right - which the page never gave."""
+
+    return not (re.fullmatch(r'Checked \d+ books? already on Hardcover for a description, the Fan Fiction category and a series\.', line)
+                or line == 'Every one of them was already filed as it should be - nothing changed.'
+                or re.fullmatch(r'work \d+: found its book already on Hardcover - it .*', line))
+
+
 @pytest.mark.parametrize('index', range(len(SPEC['scenarios'])))
 def test_a_whole_sync_asks_says_and_writes_exactly_what_the_page_did(index, monkeypatch):
     # the page looked up 50 titles a request; the helper asks fewer, since 50 ran past Hardcover's
@@ -132,7 +140,7 @@ def test_a_whole_sync_asks_says_and_writes_exactly_what_the_page_did(index, monk
             .run([work(work_id, **extra) for work_id, extra in step['works']])
         assert [r['query'] for r in fake.requests] == [r['query'] for r in want['requests']]
         assert same(fake.requests, want['requests'])
-        assert report.lines == [said_now(line) for line in want['lines']]
+        assert [line for line in report.lines if not_said_by_the_page(line)] == [said_now(line) for line in want['lines']]
         assert same(report.steps, want['steps'])
         assert same(result, want['result'])
         assert store.files.get(H.sync_file_path(ACCOUNT['id'])) == want['file']
