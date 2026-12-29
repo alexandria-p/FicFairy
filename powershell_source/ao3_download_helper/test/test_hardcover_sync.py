@@ -414,18 +414,81 @@ def test_an_anonymous_fics_book_made_with_no_author_is_still_taken_for_the_fics_
     assert result['filedIds'] == ['1']
 
 
-def test_a_fic_made_anonymous_since_is_linked_to_its_book_by_title_but_the_book_is_left_alone():
+def test_an_anonymous_fic_is_found_by_its_title_and_anonymous_as_its_author():
     fake = FakeHardcover()
-    fake.books = [book(1, description='', category=1, authors=['Its Author'])]
+    fake.books = [book(1, authors=['Emma Wilson']), book(2, authors=['Anonymous'])]
+    for b in fake.books: b['title'] = 'Fic 1'
     store = MemoryStore()
-    lines: list = []
+    sync(fake, store).run([{**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}])
+    assert file_in(store)['works']['1']['book_id'] == 2
+    assert fake.inserted('insert_book') == 0
+
+
+def test_an_anonymous_fic_with_no_book_gets_one_by_anonymous():
+    fake = FakeHardcover()
+    store = MemoryStore()
+    sync(fake, store).run([{**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}])
+    assert fake.inserted('insert_book') == 1
+    assert any('insert_author(object: {name: "Anonymous"})' in q for q in fake.mutations)
+
+
+def test_an_anonymous_fic_is_never_taken_for_a_book_of_its_title_that_names_an_author():
+    fake = FakeHardcover()
+    fake.books = [book(1, description='', category=1, authors=['Emma Wilson'])]
+    store = MemoryStore()
     anonymous = {**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}
-    result = sync(fake, store, lines).run([anonymous])
+    sync(fake, store).run([anonymous])
+    record = file_in(store)['works']['1']
+    assert record['book_id'] != 1 and record.get('created_at')
+    assert fake.inserted('insert_book') == 1
+    assert not any(q.startswith('update_book(id: 1,') for q in sent_fields(fake))
+
+
+def test_an_anonymous_fic_an_earlier_sync_linked_to_someone_elses_book_is_unlinked_and_what_it_added_taken_off():
+    fake = FakeHardcover()
+    fake.books = [book(1, description='A published book.', authors=['Emma Wilson'])]
+    store = MemoryStore()
+    store.files[sync_file_path(ACCOUNT['id'])] = json.dumps({'version': 1, 'account': ACCOUNT, 'lists': {}, 'authors': {}, 'works': {
+        '1': {'book_id': 1, 'user_book_id': 51, 'journal_id': 61, 'list_books': {'7': 71}, 'sent': 'x',
+              'syncs': [{'at': '2026-12-29T00:00:00Z', 'did': 'made', 'changed': []}]},
+        # the reader's own entry from before the sync: only the link goes
+        '2': {'book_id': 1, 'user_book_id': 52, 'sent': 'x', 'syncs': [{'at': '2026-12-29T00:00:00Z', 'did': 'updated', 'changed': []}]},
+    }})
+    lines: list = []
+    fics = [{**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}, {**work('2'), 'title': 'Fic 1', 'authors': ['Anonymous']}]
+    sync(fake, store, lines).run(fics)
+    deletes = [q for q in sent_fields(fake) if q.startswith('delete_')]
+    assert sorted(d.split(')')[0] for d in deletes) == ['delete_list_book(id: 71', 'delete_reading_journal(id: 61', 'delete_user_book(id: 51']
+    works = file_in(store)['works']
+    assert works['1']['book_id'] != 1 and works['2']['book_id'] != 1
+    assert any('2 anonymous fics were linked to a book on Hardcover by someone else' in line for line in lines)
+    assert any(line.startswith('work 1: anonymous, but linked') and 'profile entry, journal note, list entry' in line for line in lines)
+    assert any(line.startswith('work 2: anonymous, but linked') and "nothing of FicFairy's to take off" in line for line in lines)
+
+
+def test_an_anonymous_fic_stays_linked_when_what_was_added_cannot_be_taken_off():
+    fake = FakeHardcover()
+    fake.books = [book(1, authors=['Emma Wilson'])]
+    store = MemoryStore()
+    store.files[sync_file_path(ACCOUNT['id'])] = json.dumps({'version': 1, 'account': ACCOUNT, 'lists': {}, 'authors': {}, 'works': {
+        '1': {'book_id': 1, 'journal_id': 61, 'sent': 'x', 'syncs': [{'at': '', 'did': 'made', 'changed': []}]}}})
+    real = fake.mutate
+    fake.mutate = lambda name, query: {'id': None} if name == 'delete_reading_journal' else real(name, query)
+    lines: list = []
+    sync(fake, store, lines).run([{**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}])
     assert file_in(store)['works']['1']['book_id'] == 1
-    assert not any(q.startswith('insert_book') for q in sent_fields(fake))
-    assert not any(q.startswith('update_book(') for q in sent_fields(fake))
-    assert any('anonymous on AO3, but its book on Hardcover names an author - linked' in line for line in lines)
-    assert result['filedIds'] == [] and result['describedIds'] == []
+    assert any('tried again on the next sync' in line for line in lines)
+
+
+def test_an_anonymous_fics_own_book_is_never_unlinked():
+    fake = FakeHardcover()
+    fake.books = [book(1, authors=['Someone'])]
+    store = MemoryStore()
+    store.files[sync_file_path(ACCOUNT['id'])] = json.dumps({'version': 1, 'account': ACCOUNT, 'lists': {}, 'authors': {}, 'works': {
+        '1': {'book_id': 1, 'created_at': '2026-12-29T00:00:00Z', 'sent': 'x'}}})
+    sync(fake, store).run([{**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}])
+    assert file_in(store)['works']['1']['book_id'] == 1
+    assert not any(q.startswith('delete_') for q in sent_fields(fake))
 
 
 def test_a_check_of_books_already_on_hardcover_says_so_even_when_every_one_is_in_order():
