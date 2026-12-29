@@ -498,6 +498,23 @@ def test_an_unrevealed_fic_an_earlier_sync_linked_to_a_book_is_unlinked_when_ask
     assert any('no title on AO3 yet (unrevealed), but linked to an untitled book by no one' in line for line in lines)
 
 
+def test_an_unrevealed_fic_is_unlinked_from_the_blank_book_ficfairy_made_for_it_and_shows_as_not_synced():
+    fake = FakeHardcover()
+    fake.books = [book(1, title='', authors=[])]
+    fake.userBooks = [{'id': 51, 'book_id': 1, 'status_id': 3}]
+    fake.journalEntries = [{'id': 61, 'book_id': 1, 'event': 'status_read'}]
+    store = MemoryStore()
+    store.files[sync_file_path(ACCOUNT['id'])] = json.dumps({'version': 1, 'account': ACCOUNT, 'lists': {}, 'authors': {}, 'works': {
+        '1': {'book_id': 1, 'created_at': '2026-12-01T00:00:00Z', 'list_books': {'7': 71}, 'sent': 'x'},
+        '2': {'book_id': 1, 'list_books': {'7': 72}, 'sent': 'x'}}})
+    sync(fake, store, unlinkAnonymous=True).run([{**work('1'), 'title': '', 'authors': ['Anonymous']},
+                                                 {**work('2'), 'title': '', 'authors': ['Anonymous']}])
+    deletes = sorted(q.split(')')[0] for q in sent_fields(fake) if q.startswith('delete_'))
+    assert deletes == ['delete_list_book(id: 71', 'delete_list_book(id: 72', 'delete_reading_journal(id: 61', 'delete_user_book(id: 51']
+    # no record left, so the Works tab shows neither as synced
+    assert file_in(store)['works'] == {}
+
+
 def test_no_book_is_ever_made_without_a_title():
     fake = FakeHardcover()
     store = MemoryStore()

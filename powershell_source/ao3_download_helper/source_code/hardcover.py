@@ -1093,9 +1093,10 @@ class HardcoverSync:
         by Anonymous. A book this account made for the fic is never looked at.
         """
 
-        suspects = [w for w in works if (is_anonymous(w) or not has_title(w))
-                    and js_truthy(_get(self.file['works'].get(w['id']), 'book_id'))
-                    and not js_truthy(_get(self.file['works'].get(w['id']), 'created_at'))]
+        # an unrevealed fic's book is wrong whoever made it - FicFairy itself once made blank ones for them
+        suspects = [w for w in works if js_truthy(_get(self.file['works'].get(w['id']), 'book_id'))
+                    and (not has_title(w)
+                         or (is_anonymous(w) and not js_truthy(_get(self.file['works'].get(w['id']), 'created_at'))))]
         if not suspects: return
         self._stage('Checking the books linked to anonymous fics')
         wrong: list[dict] = []
