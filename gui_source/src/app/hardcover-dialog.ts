@@ -113,7 +113,7 @@ export class HardcoverDialog {
         ? ["Every fic's book already on Hardcover is checked again for a missing description, the Fan Fiction category and its series."]
         : []),
       ...(o.unlinkAnonymous
-        ? ['Anonymous fics an earlier sync linked to a book by a named author are unlinked, and your entry on that book - status, rating, journal entries and list entries - is deleted.']
+        ? ['Anonymous fics an earlier sync linked to a book by a named author, and unrevealed fics linked to any book, are unlinked, and your entry on that book - status, rating, journal entries and list entries - is deleted.']
         : []),
       o.create
         ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`

@@ -882,6 +882,12 @@ def is_anonymous(work: dict) -> bool:
     return bool(names) and all(n == norm('Anonymous') for n in names)
 
 
+def has_title(work: dict) -> bool:
+    """Whether the fic has a title - an unrevealed one has none until AO3 reveals it."""
+
+    return bool(norm(_text(work.get('title'))))
+
+
 def _only_anonymous(authors: Iterable[str]) -> bool:
     """No author named but Anonymous - or none at all."""
 
@@ -896,7 +902,8 @@ def same_book(title: str, authors: Iterable[str], work: dict) -> bool:
     shares the title, so it is never taken for the fic.
     """
 
-    if norm(_text(title)) != norm(_text(work.get('title'))): return False
+    # a fic with no title (unrevealed) is never taken for a book
+    if not has_title(work) or norm(_text(title)) != norm(_text(work.get('title'))): return False
     # never a published book that merely shares its title: an anonymous fic is taken only for a book
     # by Anonymous, or by no one (the kind FicFairy made for one before it named Anonymous)
     if is_anonymous(work): return _only_anonymous(authors)
@@ -1005,6 +1012,15 @@ class HardcoverSync:
             say(f"{len(works)} fics to sync with Hardcover as {self.account['username']}.")
 
             if js_truthy(self.options.get('unlinkAnonymous')): self._unlink_wrong_books(works)
+            # a fic AO3 has not revealed yet has no title: any book of no title would be taken for it,
+            # and every such fic for the same one - so it waits until AO3 shows its title
+            untitled = [w for w in works if not has_title(w)]
+            if untitled:
+                works = [w for w in works if has_title(w)]
+                for w in untitled:
+                    self.result['waiting'].append({'id': w['id'], 'title': w.get('title'), 'error': 'no title on AO3 yet (unrevealed)'})
+                n = len(untitled)
+                say(f"{n} {'fic has' if n == 1 else 'fics have'} no title on AO3 yet (unrevealed) - left out until AO3 shows {'its' if n == 1 else 'their'} title.")
             self._fill_slugs()
             payloads = {w['id']: payload_for(w, self.options) for w in works}
             for work in works:
@@ -1077,7 +1093,7 @@ class HardcoverSync:
         by Anonymous. A book this account made for the fic is never looked at.
         """
 
-        suspects = [w for w in works if is_anonymous(w)
+        suspects = [w for w in works if (is_anonymous(w) or not has_title(w))
                     and js_truthy(_get(self.file['works'].get(w['id']), 'book_id'))
                     and not js_truthy(_get(self.file['works'].get(w['id']), 'created_at'))]
         if not suspects: return
@@ -1099,9 +1115,14 @@ class HardcoverSync:
                 named.add(b.get('id'))
                 # said in the log as the book's title and authors, so the reader can find it on Hardcover
                 titles[b.get('id')] = f"{js_string(b.get('title') or 'an untitled book')} by {', '.join(n for n in names if n)}"
-            wrong += [w for w in group if self.file['works'][w['id']]['book_id'] in named]
+            # an unrevealed fic has no title to be any book's: whatever it was linked to is wrong
+            wrong += [w for w in group if self.file['works'][w['id']]['book_id'] in named or not has_title(w)]
+            for b in _rows(data, 'books'):
+                if b.get('id') not in titles:
+                    names = [_text(_get(c, 'author', 'name')) for c in _list(b.get('contributions'))]
+                    titles[b.get('id')] = f"{js_string(b.get('title') or 'an untitled book')} by {', '.join(n for n in names if n) or 'no one'}"
         if not wrong: return
-        self.report.line(f"{len(wrong)} anonymous {'fic was' if len(wrong) == 1 else 'fics were'} linked to a book on Hardcover by someone else - unlinking, and taking your entry off {'that book' if len(wrong) == 1 else 'those books'}.")
+        self.report.line(f"{len(wrong)} anonymous or unrevealed {'fic was' if len(wrong) == 1 else 'fics were'} linked to the wrong book on Hardcover - unlinking, and taking your entry off {'that book' if len(wrong) == 1 else 'those books'}.")
         wrong_ids = {w['id'] for w in wrong}
         books: dict = {}
         for w in wrong: books.setdefault(self.file['works'][w['id']]['book_id'], []).append(w)
@@ -1150,7 +1171,10 @@ class HardcoverSync:
                 self.file['works'].pop(w['id'], None)
                 if book_id not in clear: what = 'another fic is still linked to it, so your entry was left'
                 else: what = ', '.join(dict.fromkeys(removed)) or 'nothing of yours was on it'
-                self.report.line(f"work {w['id']}: anonymous, but linked to {titles.get(book_id, 'book ' + js_string(book_id))} on Hardcover - unlinked ({what}); it is linked to a book by Anonymous instead")
+                if not has_title(w):
+                    self.report.line(f"work {w['id']}: no title on AO3 yet (unrevealed), but linked to {titles.get(book_id, 'book ' + js_string(book_id))} on Hardcover - unlinked ({what}); it is synced once AO3 shows its title")
+                else:
+                    self.report.line(f"work {w['id']}: anonymous, but linked to {titles.get(book_id, 'book ' + js_string(book_id))} on Hardcover - unlinked ({what}); it is linked to a book by Anonymous instead")
         self._save()
 
     def _fill_slugs(self) -> None:

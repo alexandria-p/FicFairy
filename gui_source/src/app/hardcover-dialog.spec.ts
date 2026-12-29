@@ -423,7 +423,7 @@ describe('the Sync with Hardcover window', () => {
       expect(box.checked).toBe(false);
       box.click();
       w.fixture.detectChanges();
-      expect(w.el.querySelector('.review')!.textContent).toContain('Anonymous fics an earlier sync linked to a book by a named author are unlinked');
+      expect(w.el.querySelector('.review')!.textContent).toContain('Anonymous fics an earlier sync linked to a book by a named author, and unrevealed fics linked to any book, are unlinked');
       [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Start sync'))!.click();
       await w.fixture.whenStable();
       expect(w.calls.sent!.options['unlinkAnonymous']).toBe(true);

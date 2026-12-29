@@ -465,8 +465,37 @@ def test_an_anonymous_fic_an_earlier_sync_linked_to_someone_elses_book_is_unlink
                        'delete_reading_journal(id: 63', 'delete_user_book(id: 51', 'delete_user_book(id: 52']
     works = file_in(store)['works']
     assert works['1']['book_id'] not in (1, 2) and works['2']['book_id'] not in (1, 2)
-    assert any('2 anonymous fics were linked to a book on Hardcover by someone else' in line for line in lines)
+    assert any('2 anonymous or unrevealed fics were linked to the wrong book on Hardcover' in line for line in lines)
     assert any(line.startswith('work 1: anonymous, but linked to Fic 1 by Emma Wilson on Hardcover') and 'profile entry (status, rating and dates), journal entries, list entries' in line for line in lines)
+
+
+def test_an_unrevealed_fic_with_no_title_is_never_looked_up_or_made_and_waits_for_its_title():
+    fake = FakeHardcover()
+    # a book of no title by no one - what two unrevealed fics were both once taken for
+    fake.books = [book(1, title='', authors=[])]
+    store = MemoryStore()
+    lines: list = []
+    result = sync(fake, store, lines).run([{**work('1'), 'title': '', 'authors': ['Anonymous']},
+                                           {**work('2'), 'title': '', 'authors': ['Anonymous']}])
+    assert file_in(store)['works'] == {}
+    assert not any(q.startswith(('insert_book', 'insert_user_book', 'insert_list_book')) for q in sent_fields(fake))
+    assert [w['id'] for w in result['waiting']] == ['1', '2']
+    assert any('2 fics have no title on AO3 yet (unrevealed)' in line for line in lines)
+
+
+def test_an_unrevealed_fic_an_earlier_sync_linked_to_a_book_is_unlinked_when_asked():
+    fake = FakeHardcover()
+    fake.books = [book(1, title='', authors=[])]
+    fake.userBooks = [{'id': 51, 'book_id': 1, 'status_id': 3}]
+    store = MemoryStore()
+    store.files[sync_file_path(ACCOUNT['id'])] = json.dumps({'version': 1, 'account': ACCOUNT, 'lists': {}, 'authors': {}, 'works': {
+        '1': {'book_id': 1, 'user_book_id': 51, 'list_books': {'7': 71, '8': 72}, 'sent': 'x'}}})
+    lines: list = []
+    sync(fake, store, lines, unlinkAnonymous=True).run([{**work('1'), 'title': '', 'authors': ['Anonymous']}])
+    deletes = sorted(q.split(')')[0] for q in sent_fields(fake) if q.startswith('delete_'))
+    assert deletes == ['delete_list_book(id: 71', 'delete_list_book(id: 72', 'delete_user_book(id: 51']
+    assert '1' not in file_in(store)['works']
+    assert any('no title on AO3 yet (unrevealed), but linked to an untitled book by no one' in line for line in lines)
 
 
 def test_a_wrong_book_another_fic_is_still_linked_to_is_only_unlinked():
