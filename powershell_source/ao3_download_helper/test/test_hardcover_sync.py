@@ -466,7 +466,7 @@ def test_an_anonymous_fic_an_earlier_sync_linked_to_someone_elses_book_is_unlink
     works = file_in(store)['works']
     assert works['1']['book_id'] not in (1, 2) and works['2']['book_id'] not in (1, 2)
     assert any('2 anonymous fics were linked to a book on Hardcover by someone else' in line for line in lines)
-    assert any(line.startswith('work 1: anonymous, but linked') and 'profile entry (status, rating and dates), journal entries, list entries' in line for line in lines)
+    assert any(line.startswith('work 1: anonymous, but linked to Fic 1 by Emma Wilson on Hardcover') and 'profile entry (status, rating and dates), journal entries, list entries' in line for line in lines)
 
 
 def test_a_wrong_book_another_fic_is_still_linked_to_is_only_unlinked():
@@ -493,6 +493,20 @@ def test_an_anonymous_fic_linked_to_someone_elses_book_is_left_linked_unless_unl
     sync(fake, store).run([{**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}])
     assert file_in(store)['works']['1']['book_id'] == 1
     assert not any(q.startswith('delete_') for q in sent_fields(fake))
+
+
+def test_an_anonymous_fic_stays_linked_when_hardcover_answers_the_delete_but_keeps_the_entry():
+    fake = FakeHardcover()
+    fake.books = [book(1, authors=['Tracy Cooper'])]
+    fake.userBooks = [{'id': 51, 'book_id': 1, 'status_id': 3}]
+    fake.deletesIgnored = True
+    store = MemoryStore()
+    store.files[sync_file_path(ACCOUNT['id'])] = json.dumps({'version': 1, 'account': ACCOUNT, 'lists': {}, 'authors': {}, 'works': {
+        '1': {'book_id': 1, 'user_book_id': 51, 'sent': 'x'}}})
+    lines: list = []
+    sync(fake, store, lines, unlinkAnonymous=True).run([{**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}])
+    assert file_in(store)['works']['1']['book_id'] == 1
+    assert any('Fic 1 by Tracy Cooper' in line and 'still on your profile' in line for line in lines)
 
 
 def test_an_anonymous_fic_stays_linked_when_what_was_added_cannot_be_taken_off():

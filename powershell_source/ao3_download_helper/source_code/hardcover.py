@@ -1083,16 +1083,22 @@ class HardcoverSync:
         if not suspects: return
         self._stage('Checking the books linked to anonymous fics')
         wrong: list[dict] = []
+        titles: dict = {}
         for group in _chunks(suspects, LOOKUP_CHUNK):
             ids: list = []
             for w in group:
                 if self.file['works'][w['id']]['book_id'] not in ids: ids.append(self.file['works'][w['id']]['book_id'])
             data = self.api.query(
-                'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id contributions { author { name } } } }',
+                'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id title contributions { author { name } } } }',
                 {'ids': ids},
             )
-            named = {b.get('id') for b in _rows(data, 'books')
-                     if not _only_anonymous(_text(_get(c, 'author', 'name')) for c in _list(b.get('contributions')))}
+            named = set()
+            for b in _rows(data, 'books'):
+                names = [_text(_get(c, 'author', 'name')) for c in _list(b.get('contributions'))]
+                if _only_anonymous(names): continue
+                named.add(b.get('id'))
+                # said in the log as the book's title and authors, so the reader can find it on Hardcover
+                titles[b.get('id')] = f"{js_string(b.get('title') or 'an untitled book')} by {', '.join(n for n in names if n)}"
             wrong += [w for w in group if self.file['works'][w['id']]['book_id'] in named]
         if not wrong: return
         self.report.line(f"{len(wrong)} anonymous {'fic was' if len(wrong) == 1 else 'fics were'} linked to a book on Hardcover by someone else - unlinking, and taking your entry off {'that book' if len(wrong) == 1 else 'those books'}.")
@@ -1133,15 +1139,18 @@ class HardcoverSync:
                     for key in js_keys(record.get('list_books') or {}):
                         batch.add(f"delete_list_book(id: {js_string(record['list_books'][key])}) {{ id }}", done('list entries'))
             batch.flush()
+            if book_id in clear and not failures and book_id in self._user_books([book_id]):
+                # Hardcover answered the delete, but the entry is still there: kept, to be tried again
+                failures.append('Hardcover said your entry was removed, but it is still on your profile')
             for w in linked:
                 if failures:
                     # kept as it is, to be tried again on the next sync
-                    self.report.line(f"work {w['id']}: could not take your entry off the wrong book ({'; '.join(dict.fromkeys(failures))}) - tried again on the next sync")
+                    self.report.line(f"work {w['id']}: could not take your entry off the wrong book, {titles.get(book_id, 'book ' + js_string(book_id))} ({'; '.join(dict.fromkeys(failures))}) - tried again on the next sync")
                     continue
                 self.file['works'].pop(w['id'], None)
                 if book_id not in clear: what = 'another fic is still linked to it, so your entry was left'
                 else: what = ', '.join(dict.fromkeys(removed)) or 'nothing of yours was on it'
-                self.report.line(f"work {w['id']}: anonymous, but linked to a book on Hardcover by someone else - unlinked ({what}); it is linked to a book by Anonymous instead")
+                self.report.line(f"work {w['id']}: anonymous, but linked to {titles.get(book_id, 'book ' + js_string(book_id))} on Hardcover - unlinked ({what}); it is linked to a book by Anonymous instead")
         self._save()
 
     def _fill_slugs(self) -> None:

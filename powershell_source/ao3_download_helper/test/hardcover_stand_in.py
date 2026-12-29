@@ -81,6 +81,8 @@ class FakeHardcover:
         self.throttleAfter = math.inf
         self.made = 0
         self.userBooks: list[dict] = []
+        # Hardcover answering a delete_user_book without removing the entry
+        self.deletesIgnored = False
         self.lists: list[dict] = []
         self.listBooks: list[dict] = []
         self.categoryAfterUpdate = hardcover.FAN_FICTION
@@ -178,6 +180,9 @@ class FakeHardcover:
             found = re.search(r'name: "([^"]+)"', query)
             self.lists.append({'id': made_id, 'name': found[1] if found else ''})
             return {'id': made_id, 'errors': None}
+        if name == 'delete_user_book' and not self.deletesIgnored:
+            gone = int(re.search(r'delete_user_book\(id: (\d+)', query)[1])
+            self.userBooks = [u for u in self.userBooks if u['id'] != gone]
         return {'id': made_id, 'error': None, 'errors': None}
 
 
