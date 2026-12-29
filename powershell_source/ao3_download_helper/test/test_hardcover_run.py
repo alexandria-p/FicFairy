@@ -3,6 +3,7 @@ every run, written into History, able to carry on in the background, and the sig
 back once - see `server.run_hardcover`."""
 
 import base64
+import os
 import json
 import time
 from unittest.mock import MagicMock, patch
@@ -100,25 +101,41 @@ def test_a_sync_and_a_run_never_go_at_once_either_way():
     assert a_sync()['status'] == 409
 
 
-def test_the_hardcover_sign_in_travels_inside_the_sealed_login(monkeypatch):
+def sealed_login(key, **extra) -> str:
+    login = {'username': '', 'password': '', 'sent': time.time() * 1000, 'nonce': os.urandom(8).hex(), **extra}
+    return base64.b64encode(key.public_key().encrypt(json.dumps(login).encode(), padding.OAEP(
+        mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(),
+        label=None))).decode()
+
+
+@pytest.fixture
+def helper_key(monkeypatch):
     key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
     monkeypatch.setenv(access.ENV_PRIVATE_KEY, key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption()).decode())
     access._KEYS.clear()
+    yield key
+    access._KEYS.clear()
+
+
+def test_the_hardcover_sign_in_travels_beside_the_sealed_login_however_long_it_is(helper_key):
+    # a real sealed sign-in carries a week-long access token, far past what RSA-OAEP can hold -
+    # it goes beside the login, already sealed by this helper, as the account check sends it
+    sign_in = {'sealed': 'x' * 3000}
+    body = {'credentials': sealed_login(helper_key, dropbox=DROPBOX), 'hardcover': sign_in}
+    assert access.sign_ins_from(body) == (DROPBOX, sign_in)
+
+
+def test_a_hardcover_sign_in_an_older_page_sealed_inside_the_login_is_still_taken(helper_key):
     sign_in = sealed_sign_in()
-    login = {'username': '', 'password': '', 'sent': time.time() * 1000, 'nonce': 'hardcover-1',
-             'hardcover': sign_in, 'dropbox': DROPBOX}
-    sealed = base64.b64encode(key.public_key().encrypt(json.dumps(login).encode(), padding.OAEP(
-        mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(),
-        label=None))).decode()
-    try:
-        assert access.sign_ins_from({'credentials': sealed}) == (DROPBOX, sign_in)
-        # sent beside it in the clear, it is refused: a helper with a key takes only a sealed one
-        with pytest.raises(access.AccessError):
-            access.sign_ins_from({'hardcover': sign_in})
-    finally:
-        access._KEYS.clear()
+    body = {'credentials': sealed_login(helper_key, hardcover=sign_in, dropbox=DROPBOX)}
+    assert access.sign_ins_from(body) == (DROPBOX, sign_in)
+
+
+def test_a_helper_with_a_key_still_takes_the_dropbox_sign_in_only_sealed(helper_key):
+    with pytest.raises(access.AccessError):
+        access.sign_ins_from({'hardcover': sealed_sign_in(), 'dropbox': DROPBOX})
 
 # endregion
 

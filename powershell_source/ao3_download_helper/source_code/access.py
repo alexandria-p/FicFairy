@@ -245,22 +245,26 @@ def credentials_from(body: dict) -> tuple[str, str, dict | None]:
 
 def sign_ins_from(body: dict) -> tuple[dict | None, dict | None]:
     """The Dropbox sign-in and the Hardcover sign-in a Sync with Hardcover start request
-    carries (`{refreshToken, appKey}` / `{refreshToken, clientId}`, or None for either).
+    carries (`{refreshToken, appKey}` / `{sealed}`, or None for either).
 
-    It has no ao3 login, but the Hardcover sign-in is worth as much as one - whoever holds it
-    can write to the account's Hardcover library - so it travels the same way: inside the
-    sealed blob when there is a key, and only so.
+    The Dropbox sign-in travels as a login does: inside the RSA-sealed blob when there is a key,
+    and only so. The Hardcover sign-in travels beside it, as the account check and sign-out send
+    it: it is already sealed by this helper (`hardcover_seal`, AES-GCM under a key only this
+    helper holds), so nobody else can open it - and with its access token it is far longer than
+    RSA-OAEP can take (446 bytes under a 4096-bit key), which made every hosted start fail with
+    'could not encrypt the login'. One sent inside the blob by an older page is still taken.
     """
 
+    beside = hardcover_from(body.get('hardcover'))
     key = private_key()
     if key is None:
-        return dropbox_from(body.get('dropbox')), hardcover_from(body.get('hardcover'))
+        return dropbox_from(body.get('dropbox')), beside
     sealed = body.get('credentials')
     if not isinstance(sealed, str) or not sealed:
         raise AccessError('this helper only accepts an encrypted sign-in, and the page sent '
                           'a plain one - the page was built without the public key')
     login = open_login(sealed, key, whole=True)
-    return dropbox_from(login.get('dropbox')), hardcover_from(login.get('hardcover'))
+    return dropbox_from(login.get('dropbox')), beside or hardcover_from(login.get('hardcover'))
 
 
 def hardcover_from(value) -> dict | None:
