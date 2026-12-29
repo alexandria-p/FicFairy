@@ -1166,11 +1166,13 @@ export class Jobs {
    */
   async startHardcover(request: HardcoverStart): Promise<string> {
     const { hardcover, dropbox, ...rest } = request;
-    const login = await this.helper.sealLogin('', '', { hardcover, ...(dropbox ? { dropbox } : {}) });
+    // the Hardcover sign-in goes beside the login, not in it: the helper sealed it already
+    // (AES-GCM, its own key), and with its access token it is far longer than RSA-OAEP takes
+    const login = await this.helper.sealLogin('', '', dropbox ? { dropbox } : {});
     const response = await this.helper.call(`/api/jobs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'hardcover', ...rest, ...login, helper: this.helper.settings().helperUrl }),
+      body: JSON.stringify({ action: 'hardcover', ...rest, ...login, hardcover, helper: this.helper.settings().helperUrl }),
     });
     const answer = await response.json().catch(() => null);
     if (response.status === 409) {

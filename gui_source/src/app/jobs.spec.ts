@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Jobs, RunHistory } from './jobs';
 import { LibraryStore } from './library-store';
+import { HelperConnection, readPageConfig } from './helper-connection';
 
 /** a library that is only its runs folder, in memory */
 function runsFolder(records: Record<string, object>): LibraryStore & { files: Map<string, string> } {
@@ -270,6 +271,26 @@ describe('Sync with Hardcover on the helper', () => {
     const sent = JSON.parse(String(fetching.mock.calls[0][1]!.body));
     expect(sent).toMatchObject({ action: 'hardcover', works: [{ id: '1' }], hardcover: { sealed: 'SEALED-1' } });
     await expect(start([])).rejects.toThrow('busy');
+  });
+
+  it('sends a long sealed Hardcover sign-in beside the encrypted login, never inside it', async () => {
+    // a real one carries its access token - far longer than RSA-OAEP takes, which made every
+    // hosted start fail with 'could not encrypt the login'
+    const pair = await crypto.subtle.generateKey(
+      { name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+      true,
+      ['encrypt', 'decrypt'],
+    );
+    const spki = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey))));
+    const helper = new HelperConnection();
+    helper.settings.set({ ...readPageConfig({}), publicKey: `-----BEGIN PUBLIC KEY-----\n${spki}\n-----END PUBLIC KEY-----` });
+    const fetching = vi.fn(async () => new Response(JSON.stringify({ jobId: 'job-1' }), { status: 202 }));
+    vi.stubGlobal('fetch', fetching);
+    const sealed = 'S'.repeat(3000);
+    expect(await new Jobs(helper).startHardcover({ options: {}, works: [{ id: '1' }], background: false, hardcover: { sealed } })).toBe('job-1');
+    const sent = JSON.parse(String((fetching.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(sent.hardcover).toEqual({ sealed });
+    expect(typeof sent.credentials).toBe('string');
   });
 
   it('collects the sign-in back once the sync has ended, and tells going and gone apart', async () => {
