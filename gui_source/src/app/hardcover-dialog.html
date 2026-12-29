@@ -28,7 +28,14 @@
           journal entry if you like. Nothing is fetched from AO3.
         </p>
         <p class="hint">Sync with Hardcover needs a Hardcover supporter or librarian account.</p>
-        <button type="button" class="button primary sign-in" (click)="signIn()">Sign in with Hardcover</button>
+        @if (session.inOtherTab()) {
+          <p class="status other-tab" role="status">
+            Signing in to Hardcover in a new tab - this window updates once you have finished there.
+            <button type="button" class="linklike" (click)="session.cancelOtherTab()">Start again</button>
+          </p>
+        } @else {
+          <button type="button" class="button primary sign-in" (click)="signIn()">Sign in with Hardcover</button>
+        }
       }
       @default {
         @if (session.account(); as account) {
