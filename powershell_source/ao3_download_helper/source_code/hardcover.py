@@ -1385,7 +1385,14 @@ class HardcoverSync:
 
     def _make_book(self, work: dict) -> dict | str | None:
         try:
+            # never a book Hardcover would show blank: one with no title, or not by every one of the fic's
+            # authors (an anonymous fic's is Anonymous) - a book once made cannot be taken back
+            if not has_title(work):
+                raise HardcoverError('it has no title on AO3 yet, so no book was made for it')
             authors = self._authors_for(work)
+            named = [n for n in _list(work.get('authors')) if js_truthy(n)]
+            if not authors or len(authors) < len(named):
+                raise HardcoverError('not every one of its authors could be found or added on Hardcover, so no book was made for it')
             filing = self._fan_fiction_filing()
             # made by title, as Hardcover's own Add book > Title does: no ISBN, the fic's title and authors
             release = date_stamp(work.get('date_updated') or '') if is_complete(work) else ''

@@ -498,6 +498,27 @@ def test_an_unrevealed_fic_an_earlier_sync_linked_to_a_book_is_unlinked_when_ask
     assert any('no title on AO3 yet (unrevealed), but linked to an untitled book by no one' in line for line in lines)
 
 
+def test_no_book_is_ever_made_without_a_title():
+    fake = FakeHardcover()
+    store = MemoryStore()
+    syncer = sync(fake, store)
+    syncer.file = {'works': {}, 'authors': {}, 'lists': {}, 'series': {}}
+    assert syncer._make_book({**work('1'), 'title': '  ', 'authors': ['Anonymous']}) is None
+    assert not any(q.startswith(('insert_book', 'insert_author')) for q in sent_fields(fake))
+    assert 'no title' in syncer.result['failures'][0]['error']
+
+
+def test_no_book_is_made_when_an_author_cannot_be_found_or_added():
+    fake = FakeHardcover()
+    real = fake.mutate
+    fake.mutate = lambda name, query: {'id': None, 'errors': ['refused']} if name == 'insert_author' else real(name, query)
+    store = MemoryStore()
+    lines: list = []
+    result = sync(fake, store, lines).run([{**work('1'), 'title': 'Fic 1', 'authors': ['Someone New']}])
+    assert not any(q.startswith('insert_book') for q in sent_fields(fake))
+    assert any('not every one of its authors' in f['error'] for f in result['failures'])
+
+
 def test_a_wrong_book_another_fic_is_still_linked_to_is_only_unlinked():
     fake = FakeHardcover()
     fake.books = [book(1, authors=['Emma Wilson'])]
