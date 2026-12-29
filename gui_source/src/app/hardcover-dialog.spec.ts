@@ -417,6 +417,19 @@ describe('the Sync with Hardcover window', () => {
       return { ...w, calls, emit: (event: JobEvent) => events!(event), end: () => closeStream!() };
     }
 
+    it('offers unlinking anonymous fics under Advanced, off to begin with, sent for this sync and never saved', async () => {
+      const w = await ready();
+      const box = w.el.querySelector<HTMLInputElement>('.how-it-works input[name=unlinkAnonymous]')!;
+      expect(box.checked).toBe(false);
+      box.click();
+      w.fixture.detectChanges();
+      expect(w.el.querySelector('.review')!.textContent).toContain('Anonymous fics an earlier sync linked to a book by a named author are unlinked');
+      [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Start sync'))!.click();
+      await w.fixture.whenStable();
+      expect(w.calls.sent!.options['unlinkAnonymous']).toBe(true);
+      expect(localStorage.getItem('ao3.hardcoverOptions') ?? '').not.toContain('unlinkAnonymous');
+    });
+
     it('lends the sign-in, sends the fics without their reading history, follows the sync and takes the sign-in back', async () => {
       const w = await ready();
       // a copy on this computer: no background to carry on in

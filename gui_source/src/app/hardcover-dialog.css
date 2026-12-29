@@ -386,7 +386,7 @@ hr.privacy-divider {
   align-items: center;
 }
 
-/* the one choice in the Advanced section, above its account of the sync */
+/* the choices in the Advanced section, above its account of the sync */
 .how-it-works label.recheck-books {
   display: flex;
   gap: 8px;

@@ -85,6 +85,8 @@ class FakeHardcover:
         self.listBooks: list[dict] = []
         self.categoryAfterUpdate = hardcover.FAN_FICTION
         self.journaled: list[int] = []
+        # every journal entry of the reader's, by book - what unlinking an anonymous fic reads
+        self.journalEntries: list[dict] = []
         self.taggings: list[dict] = []
         self.tagCategories: list[dict] = []
         self.next = 1000
@@ -136,6 +138,8 @@ class FakeHardcover:
             return {'user_books': [u for u in self.userBooks if u['book_id'] in variables['ids']]}
         if 'distinct_on: book_id' in query:
             return {'reading_journals': [{'book_id': i} for i in self.journaled if i in variables['ids']]}
+        if 'reading_journals(where' in query and '{ id book_id event }' in query:
+            return {'reading_journals': [j for j in self.journalEntries if j['book_id'] in variables['ids']]}
         if 'reading_journals(where' in query: return {'reading_journals': []}
         if 'list_books(where' in query: return {'list_books': self.listBooks}
         if 'taggings(where' in query:

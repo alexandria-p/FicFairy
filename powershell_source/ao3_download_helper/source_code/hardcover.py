@@ -330,6 +330,9 @@ DEFAULT_SYNC_OPTIONS: dict = {
     # every fic's book on Hardcover checked again for a description, the category and its series,
     # even one checked before - for books synced before those were filled in, or emptied since
     'recheckBooks': False,
+    # an anonymous fic an earlier sync linked to someone else's book unlinked, and what the sync
+    # added there taken off - asked for, one sync at a time
+    'unlinkAnonymous': False,
     'keepBookTags': False,
     'keepJournalTags': False,
     'journalRecTag': True,
@@ -1001,7 +1004,7 @@ class HardcoverSync:
             self.result['considered'] = len(works)
             say(f"{len(works)} fics to sync with Hardcover as {self.account['username']}.")
 
-            self._unlink_wrong_books(works)
+            if js_truthy(self.options.get('unlinkAnonymous')): self._unlink_wrong_books(works)
             self._fill_slugs()
             payloads = {w['id']: payload_for(w, self.options) for w in works}
             for work in works:
@@ -1064,12 +1067,14 @@ class HardcoverSync:
     # region finding and making books
 
     def _unlink_wrong_books(self, works: list[dict]) -> None:
-        """An anonymous fic linked to a book that names an author is unlinked, and what the sync added for it taken off.
+        """An anonymous fic linked to a book that names an author is unlinked, and the reader's whole entry on that book taken off.
 
         Such a book may be a published book that merely shares the fic's title (an earlier sync
-        took one for the fic). Only what the sync itself put there goes: the profile entry if the
-        sync made it, its own journal note, and its list entries. The fic is then synced afresh,
-        and is found again or given a book by Anonymous. A book this account made for the fic is never looked at.
+        took one for the fic). Asked for (`unlinkAnonymous`), everything of the reader's on that
+        book goes, at the owner's request: the profile entry (its status, rating and dates), every
+        journal entry, and the sync's list entries. A book another fic is still linked to is only
+        unlinked, never cleared. The fic is then synced afresh, and is found again or given a book
+        by Anonymous. A book this account made for the fic is never looked at.
         """
 
         suspects = [w for w in works if is_anonymous(w)
@@ -1090,10 +1095,24 @@ class HardcoverSync:
                      if not _only_anonymous(_text(_get(c, 'author', 'name')) for c in _list(b.get('contributions')))}
             wrong += [w for w in group if self.file['works'][w['id']]['book_id'] in named]
         if not wrong: return
-        self.report.line(f"{len(wrong)} anonymous {'fic was' if len(wrong) == 1 else 'fics were'} linked to a book on Hardcover by someone else - unlinking, and taking off what FicFairy added for {'it' if len(wrong) == 1 else 'them'}.")
+        self.report.line(f"{len(wrong)} anonymous {'fic was' if len(wrong) == 1 else 'fics were'} linked to a book on Hardcover by someone else - unlinking, and taking your entry off {'that book' if len(wrong) == 1 else 'those books'}.")
+        wrong_ids = {w['id'] for w in wrong}
+        books: dict = {}
+        for w in wrong: books.setdefault(self.file['works'][w['id']]['book_id'], []).append(w)
+        # a book a fic not being unlinked is still linked to keeps the reader's entry - only the link goes
+        kept = {r.get('book_id') for k, r in self.file['works'].items() if k not in wrong_ids}
+        clear = [b for b in books if b not in kept]
+        entries: dict = {}
+        notes: dict = {}
+        for ids in _chunks(clear, LOOKUP_CHUNK):
+            entries.update(self._user_books(ids))
+            data = self.api.query(
+                'query ($me: Int!, $ids: [Int!]) { reading_journals(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}, limit: 1000) { id book_id event } }',
+                {'me': self.account['id'], 'ids': ids},
+            )
+            for row in _rows(data, 'reading_journals'): notes.setdefault(row.get('book_id'), []).append(row.get('id'))
         batch = _Batch(self.api)
-        for work in wrong:
-            record = self.file['works'][work['id']]
+        for book_id, linked in books.items():
             failures: list[str] = []
             removed: list[str] = []
 
@@ -1103,22 +1122,26 @@ class HardcoverSync:
                     else: removed.append(what)
                 return said
 
-            syncs = _list(record.get('syncs'))
-            # the profile entry only when this sync made it - one the reader had before is theirs
-            if js_truthy(record.get('user_book_id')) and syncs and _get(syncs[0], 'did') == 'made':
-                batch.add(f"delete_user_book(id: {js_string(record['user_book_id'])}) {{ id }}", done('profile entry'))
-            if js_truthy(record.get('journal_id')):
-                batch.add(f"delete_reading_journal(id: {js_string(record['journal_id'])}) {{ id }}", done('journal note'))
-            for key in js_keys(record.get('list_books') or {}):
-                batch.add(f"delete_list_book(id: {js_string(record['list_books'][key])}) {{ id }}", done('list entry'))
+            if book_id in clear:
+                entry = entries.get(book_id)
+                if entry and js_truthy(entry.get('id')):
+                    batch.add(f"delete_user_book(id: {js_string(entry['id'])}) {{ id }}", done('profile entry (status, rating and dates)'))
+                for note_id in notes.get(book_id, []):
+                    if js_truthy(note_id): batch.add(f"delete_reading_journal(id: {js_string(note_id)}) {{ id }}", done('journal entries'))
+                for w in linked:
+                    record = self.file['works'][w['id']]
+                    for key in js_keys(record.get('list_books') or {}):
+                        batch.add(f"delete_list_book(id: {js_string(record['list_books'][key])}) {{ id }}", done('list entries'))
             batch.flush()
-            if failures:
-                # kept as it is, to be tried again on the next sync
-                self.report.line(f"work {work['id']}: could not take off what FicFairy added to the wrong book ({'; '.join(failures)}) - tried again on the next sync")
-                continue
-            self.file['works'].pop(work['id'], None)
-            what = ', '.join(dict.fromkeys(removed)) or 'nothing of FicFairy\'s to take off'
-            self.report.line(f"work {work['id']}: anonymous, but linked to a book on Hardcover by someone else - unlinked ({what}); it is linked to a book by Anonymous instead")
+            for w in linked:
+                if failures:
+                    # kept as it is, to be tried again on the next sync
+                    self.report.line(f"work {w['id']}: could not take your entry off the wrong book ({'; '.join(dict.fromkeys(failures))}) - tried again on the next sync")
+                    continue
+                self.file['works'].pop(w['id'], None)
+                if book_id not in clear: what = 'another fic is still linked to it, so your entry was left'
+                else: what = ', '.join(dict.fromkeys(removed)) or 'nothing of yours was on it'
+                self.report.line(f"work {w['id']}: anonymous, but linked to a book on Hardcover by someone else - unlinked ({what}); it is linked to a book by Anonymous instead")
         self._save()
 
     def _fill_slugs(self) -> None:
