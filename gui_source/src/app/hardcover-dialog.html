@@ -120,14 +120,6 @@
             <app-hardcover-options part="lists" [options]="options()" [fandoms]="fandoms()" (changed)="apply($event)" />
               }
               @default {
-            <section class="review" aria-label="Your choices">
-              <h3>Your choices</h3>
-              <ul>
-                @for (line of review(); track line) {
-                  <li>{{ line }}</li>
-                }
-              </ul>
-            </section>
             @if (offersBackground()) {
               <div class="background-choice">
                 <label class="check">
@@ -152,6 +144,14 @@
                 }
               </div>
             }
+            <section class="review" aria-label="Your choices">
+              <h3>Your choices</h3>
+              <ul>
+                @for (line of review(); track line) {
+                  <li>{{ line }}</li>
+                }
+              </ul>
+            </section>
               }
             }
           </form>
