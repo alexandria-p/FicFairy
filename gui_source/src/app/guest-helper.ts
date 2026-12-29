@@ -83,7 +83,8 @@ export class GuestHelper {
     if (route === '/api/settings-file') return json(403, { error: 'settings.ini cannot be changed in guest mode' });
     const run = RUN_PATH.exec(route);
     if (run) return this.control(run[1], run[2], init);
-    return json(404, { error: 'not found' });
+    // said as guest mode, so a request that reached here by mistake is plain in a log
+    return json(404, { error: `not available in guest mode (${route})` });
   }
 
   private start(init: RequestInit): Response {

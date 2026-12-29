@@ -1214,7 +1214,9 @@ export class Jobs {
       body: JSON.stringify(login),
     });
     const answer = await response.json().catch(() => null);
-    if (!response.ok || !answer?.sealed) throw new Error(answer?.error ?? `the helper answered ${response.status}`);
+    if (!response.ok || !answer?.sealed) {
+      throw new Error(`${answer?.error ?? 'no answer it could read'} (the helper answered HTTP ${response.status})`);
+    }
     return { sealed: answer.sealed, account: answer.account };
   }
 

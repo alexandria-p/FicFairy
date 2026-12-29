@@ -409,7 +409,10 @@ export class HardcoverSession {
         this.status.set('signed-in');
         this.error.set('');
         this.inOtherTab.set(false);
+        this.visit.note('Hardcover: signed in, in the other tab');
       } else if (news.error) {
+        // the other tab's visit log is its own, and it closes: what went wrong is noted here
+        this.visit.note(`Hardcover: the sign-in tab reported - ${news.error}`);
         this.error.set(news.error);
         this.inOtherTab.set(false);
       }
@@ -495,6 +498,11 @@ export class HardcoverSession {
     for (const name of ['code', 'state', 'iss', 'error', 'error_description']) params.delete(name);
     this.browser.replaceUrl(url.pathname + (params.toString() ? `?${params}` : '') + url.hash);
 
+    const where = pending?.tab ? 'in the new tab' : 'in this tab';
+    this.visit.note(
+      `Hardcover: back from Hardcover ${where} - ${code ? 'with a code' : 'no code'}${denied ? `, error ${denied}` : ''}` +
+        `${pending ? '' : ', but no sign-in was started from this browser'}`,
+    );
     if (denied) {
       this.finishedHere(
         pending,
@@ -508,7 +516,16 @@ export class HardcoverSession {
       this.finishedHere(pending, 'That Hardcover sign-in did not come from this page. Please try again.');
       return;
     }
+    if (this.connection.guest()) {
+      // the sign-in is finished by the helper, which a page in guest mode never asks
+      this.finishedHere(
+        pending,
+        'Could not finish signing in to Hardcover: this page is in guest mode. Log in with the passcode (User settings, Advanced), then sign in to Hardcover again.',
+      );
+      return;
+    }
     this.status.set('signing-in');
+    this.visit.note('Hardcover: handing the sign-in to the helper to finish');
     try {
       const answer = await this.jobs.hardcoverSignIn({
         code,
@@ -535,6 +552,7 @@ export class HardcoverSession {
    */
   private finishedHere(pending: Pending | null, error: string): void {
     this.error.set(error);
+    if (error) this.visit.note(`Hardcover: sign-in failed - ${error}`);
     if (!pending?.tab) return;
     this.browser.tell({ signedIn: !error, error });
     this.browser.closeThisTab();
