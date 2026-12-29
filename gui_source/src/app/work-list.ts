@@ -666,8 +666,6 @@ export class WorkList {
           ? 'Held while debug mode shows dummy data - turn it off in User settings'
           : '',
   );
-  /** the Works tab's note on the last sync, while it left fics waiting for a fic page */
-  protected readonly hardcoverNote = computed(() => (this.countBookmarks() && this.hardcoverOffered() ? this.hardcover.waitingNote() : ''));
 
   /** an indexed work with a number: the only thing that has a Hardcover fic page to sync */
   protected canSync(work: Bookmark): boolean {

@@ -39,7 +39,7 @@ The whole index or only your recs - or just the works you tick, with **Sync with
 
 ## 50 new fic pages a day
 
-Hardcover lets an account add **50 new books a day**. The sync counts what your account has added in the last 24 hours and never asks for more than is left. Fics past the limit are listed as waiting, and the Works tab says so - sync again the next day and it carries on. Fics already on Hardcover are synced whatever the count. You can choose which fics are added first: recs, then rated, then newest (the default), or newest or oldest bookmarks first.
+Hardcover lets an account add **50 new books a day**. The sync counts what your account has added in the last 24 hours and never asks for more than is left. Fics past the limit are listed as waiting in the sync's History entry - sync again the next day and it carries on. Fics already on Hardcover are synced whatever the count. You can choose which fics are added first: recs, then rated, then newest (the default), or newest or oldest bookmarks first.
 
 ## Syncing again
 
