@@ -232,8 +232,11 @@ export class HardcoverDialog {
     const runs = this.jobs.activeRuns();
     const going = runs.find((run) => run.id === lent) ?? runs.find((run) => (run.action as string) === 'hardcover');
     if (going) {
-      this.backgroundRun.set(true);
-      this.follow(going.id, null);
+      // a sync not in the background reaches the library through a page: this one answers it now,
+      // as the page that started it would - the helper sends again what that page left unanswered
+      // (a phone's tab reloaded mid-sync, say), and takes the first answer to each request
+      this.backgroundRun.set(going.background);
+      this.follow(going.id, going.background ? null : this.library.store());
       return;
     }
     // a sync over since: its sign-in comes back first

@@ -2560,6 +2560,10 @@ def test_every_action_has_a_name_for_the_history():
     for action in server.ACTIONS:
         assert server.action_name(action) != action, action
 
+
+def test_a_hardcover_sync_is_named_as_its_button_is_for_the_banner_and_history():
+    assert server.action_name(server.ACTION_HARDCOVER) == 'Sync with Hardcover'
+
 # endregion
 
 

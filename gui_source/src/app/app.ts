@@ -261,6 +261,12 @@ export class App {
 
   /** from the banner: the history, where the run in progress is pinned to the top */
   protected goToRun(): void {
+    // a Hardcover sync's progress is followed from any page, so its own window is the place to go
+    const run = this.activeRun();
+    if (run && (run.action as string) === 'hardcover') {
+      this.viewProgress(run);
+      return;
+    }
     this.view.set('history');
   }
 

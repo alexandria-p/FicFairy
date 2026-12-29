@@ -440,6 +440,21 @@ describe('App', () => {
     expect(tab(element, 'History')?.getAttribute('aria-current')).toBe('page');
   });
 
+  it('takes you to a Hardcover sync from the banner by opening its own window', async () => {
+    TestBed.inject(Jobs).activeRuns.set([{ ...going, action: 'hardcover' as never, actionName: 'Sync with Hardcover' }]);
+    const fixture = TestBed.createComponent(App);
+    openLibrary();
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+
+    Array.from(element.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Go to this run')!.click();
+    await fixture.whenStable();
+
+    expect(element.querySelector('app-hardcover-dialog')).not.toBeNull();
+    expect(tab(element, 'History')?.getAttribute('aria-current')).not.toBe('page');
+  });
+
   it('says nothing and holds nothing when no run is going', async () => {
     const element = await withFolder();
 
