@@ -106,7 +106,10 @@ def test_text_is_read_as_the_page_read_it(index):
 
 
 @pytest.mark.parametrize('index', range(len(SPEC['scenarios'])))
-def test_a_whole_sync_asks_says_and_writes_exactly_what_the_page_did(index):
+def test_a_whole_sync_asks_says_and_writes_exactly_what_the_page_did(index, monkeypatch):
+    # the page looked up 50 titles a request; the helper asks fewer, since 50 ran past Hardcover's
+    # 30 seconds a query - the one place it parts from the page on purpose
+    monkeypatch.setattr(H, 'TITLE_CHUNK', H.LOOKUP_CHUNK)
     scenario = SPEC['scenarios'][index]
     fake = FakeHardcover()
     store = MemoryStore()

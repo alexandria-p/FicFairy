@@ -458,5 +458,14 @@ describe('the Sync with Hardcover window', () => {
       expect(box.disabled).toBe(true);
       expect(w.el.querySelector('.background-choice')!.textContent).toContain('Only for a library in Dropbox');
     });
+
+    it('puts the background choice first on the review page, above your choices', async () => {
+      const connection = TestBed.inject(HelperConnection);
+      connection.isLocal = () => false;
+      const w = await ready();
+      const choice = w.el.querySelector('.background-choice')!;
+      const review = w.el.querySelector('.review')!;
+      expect(choice.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
   });
 });
