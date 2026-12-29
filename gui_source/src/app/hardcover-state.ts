@@ -18,15 +18,6 @@ export class HardcoverState {
   readonly last = signal<SyncResult | null>(null);
   /** a sync is going in this page: runs are held, as a run holds a sync */
   readonly busy = signal(false);
-  /** the last sync's note for the Works tab, while it left fics waiting for a fic page */
-  readonly waitingNote = computed(() => {
-    const last = this.last();
-    if (!last?.waiting.length) return '';
-    return last.limitReached
-      ? `Hardcover daily limit reached on the last sync: ${last.booksMade} ${last.booksMade === 1 ? 'fic was' : 'fics were'} ` +
-          `newly added to Hardcover's database by FicFairy, ${last.waiting.length} could not be. Sync again tomorrow to add the rest.`
-      : `${last.waiting.length} fics are not on Hardcover yet.`;
-  });
   private generation = 0;
 
   async load(store: LibraryStore | null): Promise<void> {

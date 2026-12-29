@@ -176,7 +176,3 @@ a.origin-icon.hardcover-icon {
   margin: 0 0 0 6px;
   color: var(--accent);
 }
-
-p.meta-line.hardcover-note {
-  color: var(--warn-text);
-}

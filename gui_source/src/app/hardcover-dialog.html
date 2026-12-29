@@ -166,6 +166,15 @@
                   its series. Tick this to check every book again - for books synced before those were filled in, or changed on
                   Hardcover since. About one extra request per 50 fics. For this sync only.</span></span>
             </label>
+            <label class="recheck-books unlink-anonymous">
+              <input type="checkbox" name="unlinkAnonymous" [checked]="options().unlinkAnonymous"
+                (change)="set('unlinkAnonymous', $any($event.target).checked)" />
+              <span>Unlink anonymous fics from other authors' books
+                <span class="hint">An anonymous fic is only ever matched to a book by Anonymous. Tick this to undo links an
+                  earlier sync made from an anonymous fic to a book by a named author: your entry on that book is deleted - its
+                  status, rating and dates, every journal entry and the sync's list entries - and the fic is linked to a book by
+                  Anonymous instead. For this sync only.</span></span>
+            </label>
             <h3>The order fics are synced in</h3>
             <ol>
               <li>Every fic is looked for on Hardcover first, by its title and author.</li>

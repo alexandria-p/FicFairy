@@ -330,6 +330,9 @@ DEFAULT_SYNC_OPTIONS: dict = {
     # every fic's book on Hardcover checked again for a description, the category and its series,
     # even one checked before - for books synced before those were filled in, or emptied since
     'recheckBooks': False,
+    # an anonymous fic an earlier sync linked to someone else's book unlinked, and what the sync
+    # added there taken off - asked for, one sync at a time
+    'unlinkAnonymous': False,
     'keepBookTags': False,
     'keepJournalTags': False,
     'journalRecTag': True,
@@ -879,15 +882,24 @@ def is_anonymous(work: dict) -> bool:
     return bool(names) and all(n == norm('Anonymous') for n in names)
 
 
+def _only_anonymous(authors: Iterable[str]) -> bool:
+    """No author named but Anonymous - or none at all."""
+
+    return all(n == norm('Anonymous') for n in (norm(_text(a)) for a in authors) if n)
+
+
 def same_book(title: str, authors: Iterable[str], work: dict) -> bool:
     """The same fic: the same title, and an author in common (or neither has one).
 
-    An anonymous fic matches on its title alone: its book may have been made while it had an
-    author, and one FicFairy made for it has none (`_authors_for` leaves Anonymous out).
+    An anonymous fic matches only a book of its title by Anonymous (the kind FicFairy makes for one)
+    or by no one (the kind it made before). A book naming anyone else may be a published book that
+    shares the title, so it is never taken for the fic.
     """
 
     if norm(_text(title)) != norm(_text(work.get('title'))): return False
-    if is_anonymous(work): return True
+    # never a published book that merely shares its title: an anonymous fic is taken only for a book
+    # by Anonymous, or by no one (the kind FicFairy made for one before it named Anonymous)
+    if is_anonymous(work): return _only_anonymous(authors)
     mine = {n for n in (norm(_text(a)) for a in _list(work.get('authors'))) if n}
     theirs = [n for n in (norm(_text(a)) for a in authors) if n]
     if not mine or not theirs: return not mine and not theirs
@@ -992,6 +1004,7 @@ class HardcoverSync:
             self.result['considered'] = len(works)
             say(f"{len(works)} fics to sync with Hardcover as {self.account['username']}.")
 
+            if js_truthy(self.options.get('unlinkAnonymous')): self._unlink_wrong_books(works)
             self._fill_slugs()
             payloads = {w['id']: payload_for(w, self.options) for w in works}
             for work in works:
@@ -1053,6 +1066,84 @@ class HardcoverSync:
 
     # region finding and making books
 
+    def _unlink_wrong_books(self, works: list[dict]) -> None:
+        """An anonymous fic linked to a book that names an author is unlinked, and the reader's whole entry on that book taken off.
+
+        Such a book may be a published book that merely shares the fic's title (an earlier sync
+        took one for the fic). Asked for (`unlinkAnonymous`), everything of the reader's on that
+        book goes, at the owner's request: the profile entry (its status, rating and dates), every
+        journal entry, and the sync's list entries. A book another fic is still linked to is only
+        unlinked, never cleared. The fic is then synced afresh, and is found again or given a book
+        by Anonymous. A book this account made for the fic is never looked at.
+        """
+
+        suspects = [w for w in works if is_anonymous(w)
+                    and js_truthy(_get(self.file['works'].get(w['id']), 'book_id'))
+                    and not js_truthy(_get(self.file['works'].get(w['id']), 'created_at'))]
+        if not suspects: return
+        self._stage('Checking the books linked to anonymous fics')
+        wrong: list[dict] = []
+        for group in _chunks(suspects, LOOKUP_CHUNK):
+            ids: list = []
+            for w in group:
+                if self.file['works'][w['id']]['book_id'] not in ids: ids.append(self.file['works'][w['id']]['book_id'])
+            data = self.api.query(
+                'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id contributions { author { name } } } }',
+                {'ids': ids},
+            )
+            named = {b.get('id') for b in _rows(data, 'books')
+                     if not _only_anonymous(_text(_get(c, 'author', 'name')) for c in _list(b.get('contributions')))}
+            wrong += [w for w in group if self.file['works'][w['id']]['book_id'] in named]
+        if not wrong: return
+        self.report.line(f"{len(wrong)} anonymous {'fic was' if len(wrong) == 1 else 'fics were'} linked to a book on Hardcover by someone else - unlinking, and taking your entry off {'that book' if len(wrong) == 1 else 'those books'}.")
+        wrong_ids = {w['id'] for w in wrong}
+        books: dict = {}
+        for w in wrong: books.setdefault(self.file['works'][w['id']]['book_id'], []).append(w)
+        # a book a fic not being unlinked is still linked to keeps the reader's entry - only the link goes
+        kept = {r.get('book_id') for k, r in self.file['works'].items() if k not in wrong_ids}
+        clear = [b for b in books if b not in kept]
+        entries: dict = {}
+        notes: dict = {}
+        for ids in _chunks(clear, LOOKUP_CHUNK):
+            entries.update(self._user_books(ids))
+            data = self.api.query(
+                'query ($me: Int!, $ids: [Int!]) { reading_journals(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}, limit: 1000) { id book_id event } }',
+                {'me': self.account['id'], 'ids': ids},
+            )
+            for row in _rows(data, 'reading_journals'): notes.setdefault(row.get('book_id'), []).append(row.get('id'))
+        batch = _Batch(self.api)
+        for book_id, linked in books.items():
+            failures: list[str] = []
+            removed: list[str] = []
+
+            def done(what: str) -> Callable[[dict | None, str], None]:
+                def said(result: dict | None, error: str) -> None:
+                    if error or not js_truthy(_get(result, 'id')): failures.append(f"{what}: {error or 'not removed'}")
+                    else: removed.append(what)
+                return said
+
+            if book_id in clear:
+                entry = entries.get(book_id)
+                if entry and js_truthy(entry.get('id')):
+                    batch.add(f"delete_user_book(id: {js_string(entry['id'])}) {{ id }}", done('profile entry (status, rating and dates)'))
+                for note_id in notes.get(book_id, []):
+                    if js_truthy(note_id): batch.add(f"delete_reading_journal(id: {js_string(note_id)}) {{ id }}", done('journal entries'))
+                for w in linked:
+                    record = self.file['works'][w['id']]
+                    for key in js_keys(record.get('list_books') or {}):
+                        batch.add(f"delete_list_book(id: {js_string(record['list_books'][key])}) {{ id }}", done('list entries'))
+            batch.flush()
+            for w in linked:
+                if failures:
+                    # kept as it is, to be tried again on the next sync
+                    self.report.line(f"work {w['id']}: could not take your entry off the wrong book ({'; '.join(dict.fromkeys(failures))}) - tried again on the next sync")
+                    continue
+                self.file['works'].pop(w['id'], None)
+                if book_id not in clear: what = 'another fic is still linked to it, so your entry was left'
+                else: what = ', '.join(dict.fromkeys(removed)) or 'nothing of yours was on it'
+                self.report.line(f"work {w['id']}: anonymous, but linked to a book on Hardcover by someone else - unlinked ({what}); it is linked to a book by Anonymous instead")
+        self._save()
+
     def _fill_slugs(self) -> None:
         """The page address of every synced fic saved without one - one request per LOOKUP_CHUNK, none when all are known."""
 
@@ -1095,9 +1186,7 @@ class HardcoverSync:
                     # not known to be missing: a book made for it now could be a second copy of one already there
                     self.unlooked.add(work['id'])
                     continue
-                # an anonymous fic's own book (made with no author) before one that merely shares its title
-                ordered = sorted(rows, key=lambda r: bool(_list(r.get('contributions')))) if is_anonymous(work) else rows
-                for row in ordered:
+                for row in rows:
                     names = [_text(_get(c, 'author', 'name')) for c in _list(row.get('contributions'))]
                     if same_book(row.get('title'), names, work):
                         slug = row.get('slug')
@@ -1221,7 +1310,8 @@ class HardcoverSync:
         """An author for each of the fic's authors: one the sync made, a fan fiction author of that name, or a new one."""
 
         authors = self.file['authors']
-        names = [n for n in _list(work.get('authors')) if js_truthy(n) and n != 'Anonymous']
+        # an anonymous fic's book is by Anonymous, so it is found again by title and author
+        names = [n for n in _list(work.get('authors')) if js_truthy(n)]
         unknown = [n for n in names if not js_truthy(authors.get(n))]
         if unknown:
             data = self.api.query(
@@ -1381,11 +1471,6 @@ class HardcoverSync:
                 row = rows.get(record['book_id'])
                 if not row: continue  # not read: asked about again next time
                 names = [_text(_get(c, 'author', 'name')) for c in _list(row.get('contributions'))]
-                if is_anonymous(work) and any(js_trim(n) for n in names):
-                    # made anonymous since its book was made: the book is linked, but its details are the author's
-                    record['described'] = True
-                    self.report.line(f"work {work['id']}: anonymous on AO3, but its book on Hardcover names an author - linked, its description and category left alone")
-                    continue
                 if not same_book(row.get('title') or '', names, work):
                     record['described'] = True
                     by = ', '.join(js_string(a) for a in _list(work.get('authors'))) or 'the same author'
