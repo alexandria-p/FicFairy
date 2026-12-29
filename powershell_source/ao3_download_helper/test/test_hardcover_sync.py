@@ -388,6 +388,8 @@ def test_checking_every_book_again_fills_in_a_book_checked_before_even_for_a_fic
     assert 'book_category_id: 5' in edits[0]
     assert result['describedIds'] == ['1']
     assert result['filedIds'] == ['1']
+    assert ("work 1: found its book already on Hardcover - it had no description, was not filed as Fan Fiction; "
+            "added the fic's description, moved it into Fan Fiction") in lines
 
 
 def test_the_unrevealed_placeholder_is_never_sent_as_a_books_description():
@@ -410,6 +412,20 @@ def test_an_anonymous_fics_book_made_with_no_author_is_still_taken_for_the_fics_
     edits = [q for q in sent_fields(fake) if q.startswith('update_book(')]
     assert len(edits) == 1 and 'book_category_id: 5' in edits[0]
     assert result['filedIds'] == ['1']
+
+
+def test_a_fic_made_anonymous_since_is_linked_to_its_book_by_title_but_the_book_is_left_alone():
+    fake = FakeHardcover()
+    fake.books = [book(1, description='', category=1, authors=['Its Author'])]
+    store = MemoryStore()
+    lines: list = []
+    anonymous = {**work('1'), 'title': 'Fic 1', 'authors': ['Anonymous']}
+    result = sync(fake, store, lines).run([anonymous])
+    assert file_in(store)['works']['1']['book_id'] == 1
+    assert not any(q.startswith('insert_book') for q in sent_fields(fake))
+    assert not any(q.startswith('update_book(') for q in sent_fields(fake))
+    assert any('anonymous on AO3, but its book on Hardcover names an author - linked' in line for line in lines)
+    assert result['filedIds'] == [] and result['describedIds'] == []
 
 
 def test_a_check_of_books_already_on_hardcover_says_so_even_when_every_one_is_in_order():

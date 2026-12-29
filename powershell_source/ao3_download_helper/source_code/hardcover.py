@@ -872,12 +872,23 @@ class _Batch:
 # endregion
 
 
+def is_anonymous(work: dict) -> bool:
+    """A fic AO3 shows as Anonymous - which it may have become since its book was made."""
+
+    names = [n for n in (norm(_text(a)) for a in _list(work.get('authors'))) if n]
+    return bool(names) and all(n == norm('Anonymous') for n in names)
+
+
 def same_book(title: str, authors: Iterable[str], work: dict) -> bool:
-    """The same fic: the same title, and an author in common (or neither has one)."""
+    """The same fic: the same title, and an author in common (or neither has one).
+
+    An anonymous fic matches on its title alone: its book may have been made while it had an
+    author, and one FicFairy made for it has none (`_authors_for` leaves Anonymous out).
+    """
 
     if norm(_text(title)) != norm(_text(work.get('title'))): return False
-    # an anonymous fic's book is made with no author at all (`_make_book`), so Anonymous is no author here too
-    mine = {n for n in (norm(_text(a)) for a in _list(work.get('authors'))) if n and n != norm('Anonymous')}
+    if is_anonymous(work): return True
+    mine = {n for n in (norm(_text(a)) for a in _list(work.get('authors'))) if n}
     theirs = [n for n in (norm(_text(a)) for a in authors) if n]
     if not mine or not theirs: return not mine and not theirs
     return any(name in mine for name in theirs)
@@ -1084,7 +1095,9 @@ class HardcoverSync:
                     # not known to be missing: a book made for it now could be a second copy of one already there
                     self.unlooked.add(work['id'])
                     continue
-                for row in rows:
+                # an anonymous fic's own book (made with no author) before one that merely shares its title
+                ordered = sorted(rows, key=lambda r: bool(_list(r.get('contributions')))) if is_anonymous(work) else rows
+                for row in ordered:
                     names = [_text(_get(c, 'author', 'name')) for c in _list(row.get('contributions'))]
                     if same_book(row.get('title'), names, work):
                         slug = row.get('slug')
@@ -1368,6 +1381,11 @@ class HardcoverSync:
                 row = rows.get(record['book_id'])
                 if not row: continue  # not read: asked about again next time
                 names = [_text(_get(c, 'author', 'name')) for c in _list(row.get('contributions'))]
+                if is_anonymous(work) and any(js_trim(n) for n in names):
+                    # made anonymous since its book was made: the book is linked, but its details are the author's
+                    record['described'] = True
+                    self.report.line(f"work {work['id']}: anonymous on AO3, but its book on Hardcover names an author - linked, its description and category left alone")
+                    continue
                 if not same_book(row.get('title') or '', names, work):
                     record['described'] = True
                     by = ', '.join(js_string(a) for a in _list(work.get('authors'))) or 'the same author'
@@ -1419,6 +1437,14 @@ class HardcoverSync:
                 self.report.line(f"work {work['id']}: its book on Hardcover could not be given {what}{f' ({why})' if why else ''}")
                 return
             record['described'] = True
+            # said per fic, so the log shows which books already on Hardcover were put right, and how
+            lacked = ', '.join(w for w in [dto.get('description') and 'had no description',
+                                           dto.get('book_category_id') and 'was not filed as Fan Fiction',
+                                           dto.get('series') and 'was in no series'] if w)
+            given = ', '.join(w for w in [dto.get('description') and "added the fic's description",
+                                          dto.get('book_category_id') and 'moved it into Fan Fiction',
+                                          dto.get('series') and "added it to the fic's series"] if w)
+            self.report.line(f"work {work['id']}: found its book already on Hardcover - it {lacked}; {given}")
             if dto.get('description'):
                 self.result['describedIds'].append(work['id'])
                 counts['described'] += 1

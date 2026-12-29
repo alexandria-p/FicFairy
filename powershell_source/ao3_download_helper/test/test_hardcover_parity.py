@@ -116,10 +116,11 @@ def said_now(line: str) -> str:
 
 
 def not_said_by_the_page(line: str) -> bool:
-    """The helper's own account of its check of books already on Hardcover, which the page never gave."""
+    """The helper's own account of its check of books already on Hardcover - totals and each book put right - which the page never gave."""
 
     return not (re.fullmatch(r'Checked \d+ books? already on Hardcover for a description, the Fan Fiction category and a series\.', line)
-                or line == 'Every one of them was already filed as it should be - nothing changed.')
+                or line == 'Every one of them was already filed as it should be - nothing changed.'
+                or re.fullmatch(r'work \d+: found its book already on Hardcover - it .*', line))
 
 
 @pytest.mark.parametrize('index', range(len(SPEC['scenarios'])))
