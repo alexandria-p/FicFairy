@@ -199,6 +199,46 @@ describe('Hardcover sign-in', () => {
     expect(session.status()).toBe('signed-in');
   });
 
+  it('revokes the sign-in on Hardcover when signing out, and forgets it in this browser', async () => {
+    browser.stored.set('hardcover-session', { refreshToken: 'r1', account: null });
+    browser.pending = 'half-made sign-in';
+    session.status.set('signed-in');
+    browser.handlers.push((url) => (url.endsWith('/oauth2/revoke') ? new Response('', { status: 200 }) : undefined));
+
+    expect(await session.signOut()).toBe(true);
+
+    const revoke = browser.calls.find((c) => c.url.endsWith('/oauth2/revoke'))!;
+    expect(form(revoke.init).get('token')).toBe('r1');
+    expect(form(revoke.init).get('client_id')).toBe(CLIENT);
+    expect(browser.stored.has('hardcover-session')).toBe(false);
+    expect(browser.pending).toBe('');
+    expect(session.status()).toBe('signed-out');
+    expect(session.error()).toBe('');
+  });
+
+  it('still forgets the sign-in when Hardcover cannot be told, and says how to end it there', async () => {
+    browser.stored.set('hardcover-session', { refreshToken: 'r1', account: null });
+    browser.handlers.push((url) => (url.endsWith('/oauth2/revoke') ? new Response('', { status: 503 }) : undefined));
+
+    expect(await session.signOut()).toBe(false);
+
+    expect(browser.stored.has('hardcover-session')).toBe(false);
+    expect(session.error()).toContain('authorized apps');
+  });
+
+  it('signing out while the sign-in is lent asks the helper to stop the sync and revoke it', async () => {
+    browser.stored.set('hardcover-session', { refreshToken: '', account: null, lentTo: 'job-1' });
+    let asked = '';
+    TestBed.inject(Jobs).signOutOfHardcover = async (id) => ((asked = id), true);
+
+    expect(await session.signOut()).toBe(true);
+
+    expect(asked).toBe('job-1');
+    expect(browser.calls).toHaveLength(0);
+    expect(browser.stored.has('hardcover-session')).toBe(false);
+    expect(session.lentTo()).toBe('');
+  });
+
   it('asks the reader to sign in again when the helper no longer has the sign-in it was lent', async () => {
     browser.stored.set('hardcover-session', { refreshToken: '', account: null, lentTo: 'job-1' });
     TestBed.inject(Jobs).collectHardcoverSignIn = async () => ({ state: 'gone' });

@@ -28,6 +28,7 @@ def starting(body: dict, path: str = '/api/jobs'):
     # the handler's own methods, called on the stand-in
     handler.start_hardcover = lambda b: server.Handler.start_hardcover(handler, b)
     handler.send_hardcover_sign_in = lambda job_id: server.Handler.send_hardcover_sign_in(handler, job_id)
+    handler.sign_out_of_hardcover = lambda job_id: server.Handler.sign_out_of_hardcover(handler, job_id)
     with patch.object(server.threading, 'Thread'):
         server.Handler.do_POST(handler)
     return sent
@@ -264,5 +265,76 @@ def test_the_works_go_once_the_sync_ends_and_the_sign_in_stays_only_to_be_collec
     assert job.hardcover_works is None
     assert job.library is None
     assert job.hardcover_session is not None
+
+# endregion
+
+
+# region signing out
+
+class Revoked:
+    """Hardcover's revoke endpoint, standing in: what it was asked, and how it answers."""
+
+    def __init__(self, status=200, fails=False):
+        self.asked: list[dict] = []
+        self.status, self.fails = status, fails
+
+    def __call__(self, url, data=None, headers=None, timeout=None):
+        assert url == hardcover.REVOKE_URL
+        self.asked.append(dict(data))
+        if self.fails: raise hardcover.requests.ConnectionError('offline')
+        return MagicMock(status_code=self.status)
+
+
+def test_a_revoked_sign_in_is_revoked_on_hardcover_and_forgotten_here():
+    revoked = Revoked()
+    session = hardcover.HardcoverSession('refresh-9', 'client', post=revoked)
+
+    assert session.revoke() is True
+    assert revoked.asked == [{'token': 'refresh-9', 'client_id': 'client'}]
+    assert session.refresh_token == '' and session.ended
+    # nothing left to use, so nothing is asked of Hardcover again
+    with pytest.raises(hardcover.SignInEnded):
+        session.token()
+
+
+def test_a_revoke_hardcover_cannot_take_still_forgets_the_sign_in_here():
+    for revoked in (Revoked(status=503), Revoked(fails=True)):
+        session = hardcover.HardcoverSession('refresh-9', 'client', post=revoked)
+        assert session.revoke() is False
+        assert session.refresh_token == ''
+
+
+def signing_out(job_id: str):
+    return starting({}, path=f'/api/jobs/{job_id}/hardcover-sign-out')
+
+
+def test_signing_out_mid_sync_stops_it_and_revokes_the_sign_in_it_was_lent():
+    job = server.Handler.jobs[a_sync()['body']['jobId']]
+    revoked = Revoked()
+    job.hardcover_session._post = revoked
+
+    sent = signing_out(job.id)
+
+    assert sent == {'status': 200, 'body': {'revoked': True}}
+    assert job.cancel.is_set()
+    assert revoked.asked[0]['token'] == 'refresh-1'
+    assert job.hardcover_session is None
+    # nothing to collect after
+    assert collecting(job.id)['status'] == 404
+
+
+def test_signing_out_of_a_sync_the_helper_does_not_have_is_not_found():
+    assert signing_out('not-a-job')['status'] == 404
+
+
+def test_a_sign_in_nobody_collected_is_revoked_when_its_sync_is_forgotten():
+    job = server.Handler.jobs[a_sync()['body']['jobId']]
+    revoked = Revoked()
+    job.hardcover_session._post = revoked
+    job.done.set()
+    job.finished_at = 0.0
+
+    assert server.forget_finished(now=server.FORGET_FINISHED_SECONDS + 1) == [job.id]
+    assert revoked.asked[0]['token'] == 'refresh-1'
 
 # endregion

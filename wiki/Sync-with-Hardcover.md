@@ -8,7 +8,7 @@ The window asks five pages: **which fics** (whether to update fics already on yo
 
 ## Signing in
 
-The first time, the window asks you to **Sign in with Hardcover**. You go to Hardcover, say yes, and come back to FicFairy. Your sign-in stays in this browser until you sign out (in the same window). FicFairy never sees your Hardcover login. When a sync starts, the browser lends the sign-in to the FicFairy helper for that one sync - kept in its memory only - and takes it back when the sync ends. If the helper restarts before this page is opened again, the sign-in is lost and you sign in to Hardcover again.
+The first time, the window asks you to **Sign in with Hardcover**. You go to Hardcover, say yes, and come back to FicFairy. Your sign-in stays in this browser until you sign out (in the same window). FicFairy never sees your Hardcover login. When a sync starts, the browser lends the sign-in to the FicFairy helper for that one sync - kept in its memory only - and takes it back when the sync ends. If the helper restarts before this page is opened again, the sign-in is lost and you sign in to Hardcover again. **Sign out** (in the window, or *Clear saved data* in User settings) ends the sign-in on Hardcover too, so FicFairy leaves your authorized apps there - stopping a sync that is using it - and forgets it in this browser. If Hardcover cannot be reached, it is still forgotten here, and you can remove FicFairy from your authorized apps in your Hardcover settings.
 
 ## What it does for each fic
 

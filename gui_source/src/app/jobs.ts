@@ -1195,6 +1195,22 @@ export class Jobs {
   }
 
   /**
+   * Sign out of Hardcover while the sign-in is lent to a sync: the helper stops the sync, revokes
+   * the sign-in on Hardcover and forgets it. True when Hardcover took the revoke - or the helper no
+   * longer had it (it restarted, or revoked it as it forgot the sync), leaving nothing to revoke.
+   */
+  async signOutOfHardcover(jobId: string): Promise<boolean> {
+    try {
+      const response = await this.helper.call(`/api/jobs/${jobId}/hardcover-sign-out`, { method: 'POST' });
+      if (response.status === 404) return true;
+      if (!response.ok) return false;
+      return ((await response.json()) as { revoked?: boolean }).revoked === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Answer a question the run has stopped to ask.
    *
    * The run is blocked waiting for this, so a failure here matters: it is surfaced rather

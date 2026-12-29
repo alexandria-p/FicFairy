@@ -35,6 +35,8 @@ import requests
 
 
 TOKEN_URL = 'https://api.hardcover.app/oauth2/token'
+# revoking either token revokes both, and takes FicFairy off the reader's authorized apps
+REVOKE_URL = 'https://api.hardcover.app/oauth2/revoke'
 GRAPHQL_URL = 'https://api.hardcover.app/v1/graphql'
 HARDCOVER_SITE = 'https://hardcover.app'
 
@@ -1851,6 +1853,24 @@ class HardcoverSession:
     def _ended_by_hardcover(self) -> None:
         self.ended = True
         self.forget_access_token()
+
+    def revoke(self) -> bool:
+        """Sign out on Hardcover too, then forget both tokens - so the session leaves the reader's
+        authorized apps rather than sitting there idle. True when Hardcover took it (or there was
+        nothing to revoke); either way nothing is kept here after."""
+
+        token = self.refresh_token or self._access
+        self.refresh_token = ''
+        self.ended = True
+        self.forget_access_token()
+        if not token: return True
+        try:
+            response = self._post(REVOKE_URL, data={'token': token, 'client_id': self.client_id},
+                                  headers={'content-type': 'application/x-www-form-urlencoded'},
+                                  timeout=TIMEOUT_SECONDS)
+        except requests.RequestException:
+            return False
+        return 200 <= response.status_code < 300
 
     def _refresh(self) -> str:
         if self.ended or not self.refresh_token:

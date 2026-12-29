@@ -6922,6 +6922,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_hardcover_sign_in(self.path.split('/')[3])
             return
 
+        if self.path.startswith('/api/jobs/') and self.path.endswith('/hardcover-sign-out'):
+            self.sign_out_of_hardcover(self.path.split('/')[3])
+            return
+
         if self.path != '/api/jobs':
             self.send_json(404, {'error': 'not found'})
             return
@@ -7207,6 +7211,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_json(200, {'refreshToken': session.refresh_token,
                              'account': job.hardcover_account or None})
+
+    def sign_out_of_hardcover(self, job_id: str) -> None:
+        """The reader signed out of Hardcover while the sign-in was lent to this sync: stop the
+        sync if it is going, revoke the sign-in on Hardcover and forget it. 200 `{revoked}` (false
+        when Hardcover could not be told), 404 when this helper holds no sign-in for it."""
+
+        with Handler.jobs_lock:
+            job = Handler.jobs.get(job_id)
+            session = job.hardcover_session if job else None
+            if session is not None:
+                job.hardcover_session = None
+                job.cancel.set()
+        if session is None:
+            self.send_json(404, {'error': 'no such sign-in'})
+            return
+        # the sync may be mid-request with it: stopped above, and a refused token only ends it sooner
+        self.send_json(200, {'revoked': session.revoke()})
 
     def start_update(self) -> None:
         """Update the Windows app to the latest release: 202 once it is downloading, and the
@@ -7552,7 +7573,15 @@ def forget_finished(now: float | None = None) -> list[str]:
         old = [job_id for job_id, job in Handler.jobs.items()
                if job.done.is_set() and job.finished_at is not None
                and now - job.finished_at >= FORGET_FINISHED_SECONDS]
+        # a sign-in nobody collected goes with its job: revoked on Hardcover, not left idle there
+        uncollected = [Handler.jobs[job_id].hardcover_session for job_id in old
+                       if getattr(Handler.jobs[job_id], 'hardcover_session', None) is not None]
         for job_id in old: del Handler.jobs[job_id]
+    for session in uncollected:
+        try:
+            session.revoke()
+        except Exception:
+            pass
     return old
 
 

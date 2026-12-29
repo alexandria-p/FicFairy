@@ -304,26 +304,51 @@ export class HardcoverSession {
   }
 
   /** Forget the session here, and ask Hardcover to revoke it (which revokes both tokens). */
-  async signOut(): Promise<void> {
-    const session = await this.browser.load<StoredSession>(SESSION_KEY);
-    this.lentTo.set('');
-    if (session?.refreshToken) {
-      try {
-        await this.browser.fetch(REVOKE_URL, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ token: session.refreshToken, client_id: this.clientId() }),
-        });
-      } catch {
-        // a courtesy - the session is forgotten here either way
+  /**
+   * Sign out: revoked on Hardcover - so FicFairy leaves the reader's authorized apps rather than
+   * sitting there as an idle session (Hardcover's own advice) - and forgotten in this browser, the
+   * stored session and any sign-in half made alike. Lent to a sync on the helper, the helper is
+   * asked to stop it, revoke the sign-in and forget it. Answers whether Hardcover took the revoke;
+   * this browser forgets the sign-in either way, and `error` says when Hardcover could not be told.
+   */
+  async signOut(): Promise<boolean> {
+    return this.browser.exclusive(async () => {
+      const session = await this.browser.load<StoredSession>(SESSION_KEY);
+      let revoked = true;
+      if (session?.lentTo) {
+        revoked = await this.jobs.signOutOfHardcover(session.lentTo);
+      } else {
+        const token = session?.refreshToken || this.accessToken;
+        if (token) revoked = await this.revoke(token);
       }
+      await this.browser.remove(SESSION_KEY);
+      this.browser.clearPending();
+      this.lentTo.set('');
+      this.forgetAccessToken();
+      this.account.set(null);
+      this.status.set('signed-out');
+      this.error.set(
+        revoked
+          ? ''
+          : 'Signed out in this browser, but Hardcover could not be told. To end the sign-in there too, remove FicFairy from the authorized apps in your Hardcover account settings.',
+      );
+      this.visit.note(`Hardcover: signed out${revoked ? ', revoked on Hardcover' : ' - Hardcover could not be told'}`);
+      return revoked;
+    });
+  }
+
+  /** revoke a token on Hardcover - either token revokes both */
+  private async revoke(token: string): Promise<boolean> {
+    try {
+      const response = await this.browser.fetch(REVOKE_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token, client_id: this.clientId() }),
+      });
+      return response.ok;
+    } catch {
+      return false;
     }
-    await this.browser.remove(SESSION_KEY);
-    this.accessToken = '';
-    this.expiresAt = 0;
-    this.account.set(null);
-    this.status.set('signed-out');
-    this.visit.note('Hardcover: signed out');
   }
 
   /** an access token good for at least a minute, refreshing (once, across tabs) when it is not */

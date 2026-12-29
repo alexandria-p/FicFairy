@@ -1,3 +1,4 @@
+import { HardcoverSession } from './hardcover';
 import { Component, OnDestroy, computed, inject, output, signal } from '@angular/core';
 import { NamePatternEditor } from './name-pattern';
 import { ReadingSkinsSettings } from './reading-skins-settings';
@@ -97,7 +98,7 @@ export interface ResetChange {
 }
 
 /** something the Clear data window can clear from this browser */
-export type BrowserClear = 'username' | 'visitLog' | 'dropboxCache' | 'library';
+export type BrowserClear = 'username' | 'visitLog' | 'dropboxCache' | 'library' | 'hardcover';
 
 export interface ClearOption {
   id: BrowserClear;
@@ -168,6 +169,7 @@ export class UserSettings implements OnDestroy {
   private readonly library = inject(Library);
   private readonly indexCache = inject(IndexCache);
   private readonly dropbox = inject(DropboxSession);
+  private readonly hardcover = inject(HardcoverSession);
   protected readonly debugMode = inject(DebugMode);
   /** FileNamePattern saved from Advanced: the old pattern, for `App.namePatternChanged` */
   readonly namePatternChanged = output<NamePattern>();
@@ -434,6 +436,11 @@ export class UserSettings implements OnDestroy {
       { id: 'library', label: 'Forget the open library, and sign out of Dropbox',
         hint: 'Close the file storage location this browser was given, and/or sign out of Dropbox.',
         held: this.jobs.activeRuns().length > 0 ? 'Cannot be changed while an active run is in progress' : '' },
+      // only while signed in: signing out also revokes the sign-in on Hardcover
+      ...(this.hardcover.status() === 'signed-in'
+        ? [{ id: 'hardcover' as const, label: 'Sign out of Hardcover',
+            hint: 'Also ends the sign-in on Hardcover, and stops a sync that is using it.' }]
+        : []),
     ];
   });
 
@@ -478,6 +485,9 @@ export class UserSettings implements OnDestroy {
         await this.dropbox.signOut();
         await this.library.forget();
         done.push('library forgotten and signed out of Dropbox');
+      }
+      if (chosen.has('hardcover')) {
+        done.push((await this.hardcover.signOut()) ? 'signed out of Hardcover' : 'signed out of Hardcover in this browser (Hardcover could not be told)');
       }
       if (chosen.has('dropboxCache')) {
         await this.indexCache.clear();
