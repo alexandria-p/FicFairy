@@ -170,8 +170,9 @@
               <input type="checkbox" name="unlinkAnonymous" [checked]="options().unlinkAnonymous"
                 (change)="set('unlinkAnonymous', $any($event.target).checked)" />
               <span>Unlink anonymous fics from other authors' books
-                <span class="hint">An anonymous fic is only ever matched to a book by Anonymous. Tick this to undo links an
-                  earlier sync made from an anonymous fic to a book by a named author: your entry on that book is deleted - its
+                <span class="hint">An anonymous fic is only ever matched to a book by Anonymous, and an unrevealed fic (no title
+                  yet) to none. Tick this to undo links an earlier sync made from an anonymous fic to a book by a named author,
+                  or from an unrevealed fic to any book: your entry on that book is deleted - its
                   status, rating and dates, every journal entry and the sync's list entries - and the fic is linked to a book by
                   Anonymous instead. For this sync only.</span></span>
             </label>
