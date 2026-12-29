@@ -228,6 +228,8 @@ class RunRecord:
             'skinsPending': [],
             # works whose work skin the run saved as css (`Ao3.skins_found`) - History lists them
             'skinsSaved': [],
+            # works found to have no work skin (`Ao3.skins_none`) - History lists them too
+            'skinsNone': [],
             # older copies of a work the run decided to remove, and what became of each:
             # `pending` until the cleanup step, then `removed`, or `kept` with the reason.
             # written the moment they are marked, so a run that dies first still says which
@@ -371,6 +373,8 @@ class RunRecord:
         self.data['skinsPending'] = list(waiting) if isinstance(waiting, list) else []
         found = getattr(ao3, 'skins_found', None)
         self.data['skinsSaved'] = list(found) if isinstance(found, list) else []
+        none = getattr(ao3, 'skins_none', None)
+        self.data['skinsNone'] = list(none) if isinstance(none, list) else []
         # where indexing broke off - which listing or collection, which pages were read,
         # which failed, how far back in date it got
         self.data['indexFailures'] = index_gaps(ao3)

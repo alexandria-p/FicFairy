@@ -310,7 +310,14 @@ describe('History', () => {
     expect(settings.querySelector('.hardcover-summary')?.textContent?.replace(/\s+/g, ' ')).toContain('3 fics looked at, 1 unchanged since the last sync, 9 requests sent to Hardcover');
     expect(settings.textContent).toContain('journal entries with the comment');
     const groups = Array.from(element.querySelectorAll('.ids summary')).map((d) => d.textContent?.replace(/\s+/g, ' ').trim());
-    expect(groups).toEqual(['Added to your Hardcover profile 1', 'Updated on Hardcover 1', "Newly added to Hardcover's database 1"]);
+    expect(groups).toEqual(['Unable to add to Hardcover 1', 'Added to your Hardcover profile 1', 'Updated on Hardcover 1', "Newly added to Hardcover's database 1"]);
+    expect(settings.querySelector('.hardcover-unable')?.textContent).toBe('1 unable to add to Hardcover');
+    // opened, each says why
+    const unable = element.querySelector('details.ids') as HTMLDetailsElement;
+    unable.open = true;
+    unable.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+    expect(unable.querySelector('.id-why')?.textContent).toBe('Three - refused');
     expect(element.textContent).toContain('Download issues (1)');
   });
 
@@ -512,12 +519,13 @@ describe('History', () => {
   });
 
   it('lists the work skins a run saved, and says it fetched them', async () => {
-    await show([aRun({ action: 'quick', options: { skins: true }, skinsSaved: ['7', '8'],
+    await show([aRun({ action: 'quick', options: { skins: true }, skinsSaved: ['7', '8'], skinsNone: ['6'],
                        skinFailures: [{ id: '9', link: 'https://archiveofourown.org/works/9', error: 'its work page would not read: status 503' }] })]);
 
     const said = element.querySelector('.run')?.textContent?.replace(/\s+/g, ' ') ?? '';
     expect(said).toContain('work skins saved as css');
     expect(said).toContain('Work skins saved 2');
+    expect(said).toContain('Found to have no work skin 1');
     expect(said).toContain('Work skins not fetched or saved 1');
   });
 
@@ -530,9 +538,14 @@ describe('History', () => {
     await show([aRun({ status: 'failed', skinsPending: ['7', '8'] })]);
 
     const said = element.querySelector('.skins-pending')?.textContent?.replace(/\s+/g, ' ') ?? '';
-    expect(said).toContain('HTML downloaded, work skin not fetched');
+    expect(said).toContain('HTML downloaded, work skin not checked yet');
     expect(said).toContain('7');
     expect(said).toContain('8');
+  });
+
+  it('says a skins-only run never reached a work as not checked yet', async () => {
+    await show([aRun({ status: 'stopped', options: { skinsOnly: true }, skinsPending: ['7'] })]);
+    expect(element.querySelector('.skins-pending summary')?.textContent).toContain('Not checked for a work skin yet');
   });
 
   it('describes the quick scan question as what it was, not as undated files', async () => {

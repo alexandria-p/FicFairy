@@ -285,6 +285,16 @@
   text-decoration: none;
 }
 
+.id-list.with-why {
+  flex-direction: column;
+}
+
+.id-why {
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+
 .id-list a:hover {
   border-color: var(--border-strong);
 }

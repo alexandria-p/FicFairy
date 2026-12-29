@@ -1,7 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { BUILT_IN_SKINS, ReadingSkin, ReadingSkins, skinId } from './reading-skins';
 import { SAMPLE_CHAT, SAMPLE_CHAT_NOTE, SAMPLE_WORK_SKIN, skinSampleWork } from './skin-sample';
-import { shownWork, withReadingSkin, withSavedSkin } from './skin-html';
+import { shownWork, withReadingSkin, withSavedSkin, withoutScripts } from './skin-html';
 
 /**
  * User settings' *Reading skins* section (inside its `details`, which User settings draws): one
@@ -99,7 +99,7 @@ export class ReadingSkinsSettings {
   }
 
   private show(tab: Window, html: string): void {
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const url = URL.createObjectURL(new Blob([withoutScripts(html)], { type: 'text/html' }));
     tab.location.href = url;
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }

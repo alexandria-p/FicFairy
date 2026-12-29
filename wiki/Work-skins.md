@@ -53,7 +53,7 @@ A run that saved any skin lists them under **Work skins saved**. A run with the 
 
 ## If a skin can't be fetched
 
-The run lists the work as a skin that *could not be fetched or saved*, in the run window at the end, in History, and in the **Download issues** file. If a run is stopped, fails, or skips the skins step, the works whose HTML is still waiting for its skin are listed too (*HTML downloaded, work skin not fetched*), so you can fetch them later.
+The run lists the work as a skin that *could not be fetched or saved*, in the run window at the end, in History, and in the **Download issues** file. If a run is stopped, fails, or skips the skins step, the works whose HTML is still waiting for its skin are listed too (*HTML downloaded, work skin not checked yet* - or, on a run that only fetches skins, *Not checked for a work skin yet*), so you can fetch them later. History also lists the works a run found to have **no** work skin (*Found to have no work skin*), beside the skins it saved.
 
 ## Reading skins
 

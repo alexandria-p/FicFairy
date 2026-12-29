@@ -299,6 +299,7 @@
               {{ hc.unchanged | number }} unchanged since the last sync,
               @if (hc.skipped?.length) { {{ hc.skipped!.length | number }} skipped (already in your Hardcover), }
               {{ hc.requests | number }} {{ hc.requests === 1 ? 'request' : 'requests' }} sent to Hardcover
+              @if (unableCount(run)) { &middot; <span class="hardcover-unable">{{ unableCount(run) | number }} unable to add to Hardcover</span> }
               @if (hc.limitReached) { &middot; the daily limit for new books was reached }
             </dd>
           } @else {
@@ -453,10 +454,11 @@
                 <span class="ids-count">{{ group.ids.length | number }}</span>
               </summary>
               @if (openLists().has(run.file + ':' + group.label)) {
-                <ul class="id-list">
+                <ul class="id-list" [class.with-why]="!!group.why">
                   @for (id of group.ids; track id) {
                     <li>
                       <a [href]="workLink(id)" [appWorkLink]="id" target="_blank" rel="noopener">{{ id }}</a>
+                      @if (group.why?.get(id); as why) { <span class="id-why">{{ why }}</span> }
                     </li>
                   }
                 </ul>
@@ -572,7 +574,7 @@
         @if (run.skinsPending?.length) {
           <details class="ids skins-pending">
             <summary>
-              HTML downloaded, work skin not fetched
+              {{ run.options['skinsOnly'] ? 'Not checked for a work skin yet' : 'HTML downloaded, work skin not checked yet' }}
               <span class="ids-count">{{ run.skinsPending!.length | number }}</span>
             </summary>
             <ul class="reason-list">

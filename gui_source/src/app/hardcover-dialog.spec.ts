@@ -4,6 +4,9 @@ import { HardcoverAccount, HardcoverSession } from './hardcover';
 import { HardcoverDialog } from './hardcover-dialog';
 import { Library } from './library';
 import { Bookmark } from './bookmarks';
+import { HardcoverStart, JobEvent, Jobs } from './jobs';
+import { MemoryStore } from './memory-store';
+import { HelperConnection } from './helper-connection';
 
 const ACCOUNT: HardcoverAccount = { id: 7, username: 'reader', allowed: true, checkedAt: 0 };
 
@@ -49,7 +52,8 @@ describe('the Sync with Hardcover window', () => {
     w = await open();
     await w.goTo(4);
     expect(w.box('useMainList').checked).toBe(false);
-    expect(w.box('useRecList').checked).toBe(false);
+    // off to begin with, so ticked once and remembered ticked
+    expect(w.box('useRecList').checked).toBe(true);
     w.box('useMainList').click();
     w.fixture.detectChanges();
     expect(w.el.querySelector<HTMLInputElement>('input[name=mainList]')!.value).toBe('Fic shelf');
@@ -114,7 +118,7 @@ describe('the Sync with Hardcover window', () => {
     expect(w.box('rate').checked).toBe(true);
     expect(w.el.querySelector('input[name=tagExisting]')).toBeNull();
     expect(w.box('keepBookTags').checked).toBe(false);
-    expect(w.box('bookRecTag').checked).toBe(false);
+    expect(w.box('bookRecTag').checked).toBe(true);
     expect(w.el.querySelector('.keep-book-hint')).toBeNull();
     w.box('keepBookTags').click();
     w.fixture.detectChanges();
@@ -125,12 +129,19 @@ describe('the Sync with Hardcover window', () => {
     const status = w.el.querySelector<HTMLSelectElement>('select[name=status]')!;
     expect(status.value).toBe('3');
     expect([...status.options].map((o) => o.textContent!.trim())).toEqual(['Want to Read', 'Currently Reading', 'Read', 'Paused', 'Did Not Finish']);
-    expect(w.box('bookAo3Tags').checked).toBe(false);
-    expect(w.el.querySelector('input[name=bookFandoms]')).toBeNull();
+    // the fic's relationships, freeforms and rating and category to begin with - not its fandoms or characters
+    expect(w.box('bookAo3Tags').checked).toBe(true);
+    expect(['bookFandoms', 'bookRelationships', 'bookCharacters', 'bookAdditional', 'bookRating'].map((n) => w.box(n).checked)).toEqual([
+      false,
+      true,
+      false,
+      true,
+      true,
+    ]);
     expect(w.el.querySelector('.fic-tags-hint')).toBeNull();
     expect(w.box('bookWarnings').checked).toBe(true);
     // book tags: the fic's own, your bookmark tags, and custom ones typed comma separated
-    expect(w.box('bookBookmarkTags').checked).toBe(false);
+    expect(w.box('bookBookmarkTags').checked).toBe(true);
     expect(w.box('useBookTags').checked).toBe(false);
     expect(w.el.querySelector('input[name=bookCustomTags]')).toBeNull();
     w.box('useBookTags').click();
@@ -139,6 +150,7 @@ describe('the Sync with Hardcover window', () => {
     w.box('useBookTags').click();
     w.fixture.detectChanges();
     expect(w.el.querySelector('select[name=entryPrivacy]')).not.toBeNull();
+    expect(w.el.querySelector('select[name=entryPrivacy]')!.closest('label')!.nextElementSibling!.matches('hr.privacy-divider')).toBe(true);
     expect(w.el.querySelector('input[name=journal]')).toBeNull();
     next();
     expect(legends()).toEqual(['Journal entries']);
@@ -147,8 +159,10 @@ describe('the Sync with Hardcover window', () => {
     expect(w.box('journalRecTag').checked).toBe(true);
     expect(w.el.querySelector<HTMLInputElement>('input[name=journalRecName]')!.value).toBe('rec');
     expect(w.box('keepJournalTags').checked).toBe(false);
-    expect(w.box('journalRelationships').checked).toBe(false);
-    expect(w.box('bookmarkTags').checked).toBe(false);
+    // the fic's own AO3 tags off on the journal entry, its bookmark tags on
+    expect(w.box('journalAo3Tags').checked).toBe(false);
+    expect(w.el.querySelector('input[name=journalRelationships]')).toBeNull();
+    expect(w.box('bookmarkTags').checked).toBe(true);
     expect(w.el.querySelector('input[name=entryTag]')).toBeNull();
     w.box('useEntryTag').click();
     w.fixture.detectChanges();
@@ -179,11 +193,16 @@ describe('the Sync with Hardcover window', () => {
     expect(review).toContain('Sync all');
     expect(review).toContain('Fics already on your Hardcover profile are updated.');
     expect(review).toContain('Each is marked Read in your library');
-    expect(review).toContain('A journal entry for each fic with a bookmark comment to add, tagged with its fandoms and "rec" for a recommended bookmark, visible to your followers.');
+    expect(review).toContain(
+      'A journal entry for each fic with a bookmark comment or your bookmark tags to add, tagged with your bookmark tags and "rec" for a recommended bookmark, visible to your followers.',
+    );
+    expect(review).toContain(
+      'gets its AO3 rating and category, relationships, additional freeform tags, your bookmark tags, "rec" for a recommended bookmark as Tags, which everyone can see.',
+    );
     expect(review).not.toContain('rivate notes');
     expect(w.el.querySelector('.how-it-works .never-deleted')!.textContent).toContain('keeps its entry exactly as it was, comment included');
     expect(review).toContain(
-      'Lists: every fic added to "Fanfiction" list on Hardcover, any recs added to "Fanfiction recs" list on Hardcover. ' +
+      'Lists: every fic added to "Fanfiction" list on Hardcover. ' +
         'If a new list needs to be made, it will only be visible to you.',
     );
     expect([...w.el.querySelectorAll('footer button')].map((b) => b.textContent!.trim())).toEqual(['Back', 'Start sync']);
@@ -208,32 +227,35 @@ describe('the Sync with Hardcover window', () => {
     const fandomBoxes = (el: HTMLElement) =>
       [...el.querySelectorAll<HTMLInputElement>('input[name=fandom]')].map((b) => [b.value, b.checked] as const);
 
-    it('lists every fandom of the fics in the sync, most fics first, all ticked to begin with', async () => {
+    it('lists every fandom of the fics in the sync, most fics first, none ticked to begin with', async () => {
       localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ fandomLists: true }));
       const w = await open();
       await w.goTo(4);
       w.fixture.detectChanges();
       expect(fandomBoxes(w.el)).toEqual([
-        ['Discworld', true],
-        ['Good Omens', true],
-        ['Hamlet', true],
+        ['Discworld', false],
+        ['Good Omens', false],
+        ['Hamlet', false],
       ]);
       expect(w.el.querySelector('.fandoms')!.textContent).toContain('(2 fics)');
     });
 
-    it('remembers a fandom unticked, unticks it again next time, and leaves out its list', async () => {
+    it('remembers a fandom ticked, ticks it again next time, and leaves out every other list', async () => {
       localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ fandomLists: true }));
       let w = await open();
       await w.goTo(4);
       w.fixture.detectChanges();
       w.el.querySelector<HTMLInputElement>('input[name=fandom][value=Hamlet]')!.click();
+      w.fixture.detectChanges();
+      w.el.querySelector<HTMLInputElement>('input[name=fandom][value=Discworld]')!.click();
       w.fixture.destroy();
-      expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).skipFandoms).toEqual(['Hamlet']);
+      expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).listFandoms).toEqual(['Hamlet', 'Discworld']);
 
       w = await open();
       await w.goTo(4);
       w.fixture.detectChanges();
-      expect(fandomBoxes(w.el)).toContainEqual(['Hamlet', false]);
+      expect(fandomBoxes(w.el)).toContainEqual(['Hamlet', true]);
+      expect(fandomBoxes(w.el)).toContainEqual(['Good Omens', false]);
       expect(w.el.textContent).toContain('2 of 3 fandoms in this sync get a list');
       await w.goTo(2);
       await w.fixture.whenStable();
@@ -242,7 +264,7 @@ describe('the Sync with Hardcover window', () => {
     });
 
     it('ticks and unticks every fandom at once', async () => {
-      localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ fandomLists: true, skipFandoms: ['Elsewhere'] }));
+      localStorage.setItem('ao3.hardcoverOptions', JSON.stringify({ fandomLists: true, listFandoms: ['Elsewhere'] }));
       const w = await open();
       await w.goTo(4);
       w.fixture.detectChanges();
@@ -252,8 +274,8 @@ describe('the Sync with Hardcover window', () => {
       w.el.querySelector<HTMLButtonElement>('.tick-all-fandoms')!.click();
       w.fixture.detectChanges();
       expect(fandomBoxes(w.el).every(([, ticked]) => ticked)).toBe(true);
-      // a fandom not in this sync stays left out
-      expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).skipFandoms).toEqual(['Elsewhere']);
+      // a fandom not in this sync keeps its tick
+      expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).listFandoms).toEqual(['Elsewhere', 'Discworld', 'Good Omens', 'Hamlet']);
     });
 
     it('has no Lists section on the summary page, and never asks Hardcover for the lists there', async () => {
@@ -270,9 +292,8 @@ describe('the Sync with Hardcover window', () => {
   it('names the tag for a recommended bookmark in a box shown while ticked, remembered for next time, and rec again when emptied', async () => {
     let w = await open();
     await w.goTo(2);
-    expect(w.el.querySelector('input[name=bookRecName]')).toBeNull();
-    w.box('bookRecTag').click();
-    w.fixture.detectChanges();
+    // ticked to begin with
+    expect(w.box('bookRecTag').checked).toBe(true);
     const name = w.el.querySelector<HTMLInputElement>('input[name=bookRecName]')!;
     expect(name.value).toBe('rec');
     name.value = 'must read';
@@ -317,7 +338,10 @@ describe('the Sync with Hardcover window', () => {
     w.el.querySelector<HTMLButtonElement>('footer button.next')!.click();
     w.fixture.detectChanges();
     expect(w.el.textContent).toContain('Step 3 of 5');
-    expect(w.box('journalAo3Tags').checked).toBe(true);
+    // off to begin with on the journal page
+    expect(w.box('journalAo3Tags').checked).toBe(false);
+    w.box('journalAo3Tags').click();
+    w.fixture.detectChanges();
     expect(
       ['journalFandoms', 'journalRelationships', 'journalCharacters', 'journalAdditional', 'journalRating'].map((n) => w.box(n).checked),
     ).toEqual([true, false, false, false, false]);
@@ -352,5 +376,87 @@ describe('the Sync with Hardcover window', () => {
     const w = await open();
     expect(w.radio('selected')).toBeNull();
     expect(w.radio('all')!.disabled).toBe(false);
+  });
+
+  describe('a sync on the helper', () => {
+    const fic = { id: '1', title: 'Fic 1', link: 'https://archiveofourown.org/works/1', authors: ['a'], indexes: [{ title: 'Fic 1' }] } as unknown as Bookmark;
+
+    /** the window on its last page, a library open, the helper stood in for */
+    async function ready() {
+      const library = TestBed.inject(Library);
+      library.worksById.set(new Map([['1', fic]]));
+      library.store.set(new MemoryStore() as never);
+      const jobs = TestBed.inject(Jobs);
+      const session = TestBed.inject(HardcoverSession);
+      const calls = { sent: null as HardcoverStart | null, lent: 0, collected: 0, cancelled: '' };
+      let events: ((event: JobEvent) => void) | null = null;
+      let closeStream: (() => void) | null = null;
+      session.lend = async (start) => {
+        calls.lent++;
+        return start({ sealed: 'SEALED-1' });
+      };
+      session.collect = async () => {
+        calls.collected++;
+      };
+      jobs.startHardcover = async (request) => {
+        calls.sent = request;
+        return 'job-1';
+      };
+      jobs.stream = (_id, onEvent, onClose) => {
+        events = onEvent;
+        closeStream = onClose;
+        return () => undefined;
+      };
+      jobs.cancel = async (id) => {
+        calls.cancelled = id;
+      };
+      jobs.refreshActiveRuns = async () => [];
+      const w = await open();
+      await w.goTo(5);
+      w.fixture.detectChanges();
+      return { ...w, calls, emit: (event: JobEvent) => events!(event), end: () => closeStream!() };
+    }
+
+    it('lends the sign-in, sends the fics without their reading history, follows the sync and takes the sign-in back', async () => {
+      const w = await ready();
+      // a copy on this computer: no background to carry on in
+      expect(w.el.querySelector('input[name=background]')).toBeNull();
+      const start = [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Start sync'))!;
+      start.click();
+      await w.fixture.whenStable();
+      w.fixture.detectChanges();
+
+      expect(w.calls.lent).toBe(1);
+      expect(w.calls.sent!.hardcover.sealed).toBe('SEALED-1');
+      expect(w.calls.sent!.background).toBe(false);
+      expect(w.calls.sent!.works).toEqual([{ id: '1', title: 'Fic 1', link: 'https://archiveofourown.org/works/1', authors: ['a'] }]);
+
+      w.emit({ type: 'message', text: 'Looking for 1 fics on Hardcover...' });
+      w.emit({ type: 'hardcoverProgress', done: 0, total: 0, label: 'Reading what was synced before' });
+      w.fixture.detectChanges();
+      expect(w.el.querySelector('.log')!.textContent).toContain('Looking for 1 fics on Hardcover...');
+      expect(w.el.textContent).toContain('Reading what was synced before...');
+
+      [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Stop'))!.click();
+      expect(w.calls.cancelled).toBe('job-1');
+
+      w.emit({ type: 'hardcoverResult', result: { made: 1, updated: 0, unchanged: 0, skipped: 0, booksMade: 0, waiting: [], failures: [], ratingConflicts: [], notFiled: [] } });
+      w.end();
+      await w.fixture.whenStable();
+      w.fixture.detectChanges();
+      expect(w.calls.collected).toBe(1);
+      expect(w.el.querySelector('.summary')!.textContent).toContain('1 fic added to your Hardcover library');
+    });
+
+    it('offers the background on the hosted copy only for a library in Dropbox', async () => {
+      const connection = TestBed.inject(HelperConnection);
+      connection.isLocal = () => false;
+      const w = await ready();
+      const box = w.el.querySelector<HTMLInputElement>('input[name=background]')!;
+      expect(box).not.toBeNull();
+      // a folder (here, a made-up store) is open in this tab alone
+      expect(box.disabled).toBe(true);
+      expect(w.el.querySelector('.background-choice')!.textContent).toContain('Only for a library in Dropbox');
+    });
   });
 });

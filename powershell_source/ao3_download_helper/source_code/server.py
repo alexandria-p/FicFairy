@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import requests
 
-from source_code import access, dropbox_library, exceptions, fichub, settings_file, indexing, naming, parse_soup, parse_text, progress, runs, strings, updater as updates
+from source_code import access, dropbox_library, exceptions, fichub, hardcover, hardcover_seal, settings_file, indexing, naming, parse_soup, parse_text, progress, runs, strings, updater as updates
 from source_code.actions import shared
 from source_code.ao3 import REASON_MAINTENANCE, SKIN_NOTES, SORT_DATE_SELECTORS, failure_reason, Ao3, index_gaps, was_bookmark
 from source_code.fileio import FileOps
@@ -77,6 +77,11 @@ ACTION_CUSTOM = 'custom'
 # a full scan's shape, but stopping at the works ao3 has not touched since the last run
 # that actually finished
 ACTION_QUICK = 'quick'
+# Sync with Hardcover: not one of ACTIONS - it never reaches AO3, has no step plan, no FicHub,
+# no cleanup and nothing to retry - but a run all the same: one at a time with the others, in
+# History, stoppable, pausable, and able to carry on in the background (`run_hardcover`)
+ACTION_HARDCOVER = 'hardcover'
+HARDCOVER_ACTION_NAME = 'Sync with Hardcover'
 
 # how long a run waits between checks for an answer to a question it has asked. short
 # enough that a stop is noticed quickly, long enough not to spin.
@@ -731,6 +736,11 @@ class Job:
                  options: dict | None = None, url: str = '', background: bool = False,
                  library=None, answers: dict | None = None) -> None:
         self.id = uuid.uuid4().hex
+        # Sync with Hardcover's alone (`run_hardcover`): the sign-in the page lent it - kept only
+        # until the page collects the newest refresh token - the works to sync, and whose account
+        self.hardcover_session = None
+        self.hardcover_works: list[dict] | None = None
+        self.hardcover_account: dict = {}
         # a run the page is not there for - see `dropbox_library`. it reaches the library
         # itself (`library`), and every question it could ask was answered before it started
         self.background = background
@@ -1587,6 +1597,120 @@ def run_job(job: Job, password: str) -> None:
         # not keep the token for that long
         job.library = None
         job.finish()
+
+
+HARDCOVER_SIGN_IN_PATHS = ('/api/hardcover/sign-in', '/api/hardcover/account', '/api/hardcover/sign-out')
+
+
+class HardcoverRecord(runs.RunRecord):
+    """A sync's record. What it did is kept in `hardcover` (`hardcover.run_info`), never in a
+    run's fic lists - those are downloads. `source` answers that dict, read on every save."""
+
+    def collect(self, info) -> None:
+        if isinstance(info, dict): self.data['hardcover'] = info
+
+
+def run_hardcover(job: Job) -> None:
+    """Sync with Hardcover, on the helper - so it can carry on with the page closed.
+
+    The page lent the sign-in (`job.hardcover_session`, in memory only, never written or
+    logged) and sent the works to sync from the index it already holds, so the library is
+    reached only for the sync's own file and its record. Hardcover rotates the refresh token on
+    every use: the newest is kept on the session for the page to collect once the sync ends
+    (`/api/jobs/<id>/hardcover-sign-in`), and forgotten when the job is.
+    """
+
+    echo = console_logging()
+    tag = f'[run {job.id[:8]}]'
+    sync = None
+    api = None
+
+    def said(line: str) -> None:
+        job.emit({'type': progress.MESSAGE, 'text': line})
+        if echo: to_console(f'{tag} {line}')
+        if job.record: job.record.line(line)
+
+    def info():
+        return hardcover.run_info(job.hardcover_account.get('username', ''),
+                                  sync.summary if sync else None, api.sent if api else 0)
+
+    class Report:
+        def line(self, text: str) -> None:
+            said(text)
+
+        def progress(self, done: int, total: int, label: str) -> None:
+            job.emit({'type': 'hardcoverProgress', 'done': done, 'total': total, 'label': label})
+
+    try:
+        fileops = FileOps(storage=PageStorage(job.library or job))
+        fileops.initialize()
+
+        class Store:
+            """The library, by the paths the sync names (`hardcover/<account>.json`)."""
+
+            def read(self, path: str) -> str | None:
+                try:
+                    return fileops.read_text(os.path.join(fileops.downloadfolder, path))
+                except FileNotFoundError:
+                    return None
+
+            def write(self, path: str, text: str) -> None:
+                fileops.write_text(os.path.join(fileops.downloadfolder, path), text)
+
+        session = job.hardcover_session
+        api = hardcover.HardcoverApi(session, stopped=job.cancel.is_set,
+                                     wait=lambda seconds: job.cancel.wait(seconds),
+                                     held=job.held.is_set)
+        job.emit({'type': progress.STARTED, 'action': job.action, 'filetypes': [],
+                  'options': job.options})
+        options = {key: value for key, value in job.options.items() if key != 'workIds'}
+        options['workCount'] = len(job.options.get('workIds') or [])
+        job.record = HardcoverRecord(fileops, job.id, ACTION_HARDCOVER, HARDCOVER_ACTION_NAME,
+                                     [], options, background=job.background, helper=job.helper)
+        job.record.max_lines = run_log_lines(job)
+        job.record.source = info
+        # checked at every sync: a membership can end
+        account = hardcover.check_account(api)
+        job.hardcover_account = account
+        if not account.get('allowed'):
+            raise hardcover.HardcoverError('Syncing with Hardcover needs a Hardcover supporter '
+                                           'or librarian account.')
+        sync = hardcover.HardcoverSync(api, Store(), account, job.options, Report())
+        result = sync.run(job.hardcover_works or [])
+        said(f'Done - {api.sent} requests sent to Hardcover.')
+        job.emit({'type': 'hardcoverResult', 'result': result, 'requests': api.sent})
+        status = hardcover.sync_status(result)
+        if status == 'stopped': status = runs.STATUS_ABANDONED if job.abandoned else runs.STATUS_STOPPED
+        job.record.finish(status)
+        job.emit({'type': progress.FINISHED, 'cancelled': job.cancel.is_set(),
+                  'abandoned': job.abandoned})
+    except hardcover.HardcoverStopped:
+        if job.record: job.record.finish(runs.STATUS_ABANDONED if job.abandoned else runs.STATUS_STOPPED)
+        if sync: job.emit({'type': 'hardcoverResult', 'result': sync.summary, 'requests': api.sent})
+        job.emit({'type': progress.FINISHED, 'cancelled': True, 'abandoned': job.abandoned})
+    except Exception as e:
+        message = f'The sync stopped: {e}'
+        if job.record:
+            job.record.line(message)
+            job.record.finish(runs.STATUS_FAILED, message)
+        if sync: job.emit({'type': 'hardcoverResult', 'result': sync.summary, 'requests': api.sent if api else 0})
+        signed_out = isinstance(e, hardcover.SignInEnded)
+        job.emit({'type': progress.FAILED, 'error': message, 'signInEnded': signed_out,
+                  'detail': traceback.format_exc()})
+    finally:
+        job.library = None
+        # the sign-in stays only for the page to collect - see `send_hardcover_sign_in`
+        job.hardcover_works = None
+        job.finish()
+
+
+def hardcover_works(raw) -> list[dict] | None:
+    """The works a sync start request carries, from the page's own index: each a flattened
+    record (a dict with an id), or None when what arrived is not that."""
+
+    if not isinstance(raw, list): return None
+    works = [work for work in raw if isinstance(work, dict) and work.get('id')]
+    return works if len(works) == len(raw) else None
 
 
 def retry_progress(earlier: dict, mode: str) -> dict:
@@ -6723,6 +6847,10 @@ class Handler(BaseHTTPRequestHandler):
             self.save_settings_file()
             return
 
+        if self.path in HARDCOVER_SIGN_IN_PATHS:
+            self.hardcover_sign_in(self.path)
+            return
+
         if self.path == '/api/runs/floors':
             # the page reads the run history out of the library it holds, and asks which of
             # those runs a quick scan may measure back to
@@ -6797,6 +6925,14 @@ class Handler(BaseHTTPRequestHandler):
             self.fail_ao3(self.path.split('/')[3])
             return
 
+        if self.path.startswith('/api/jobs/') and self.path.endswith('/hardcover-sign-in'):
+            self.send_hardcover_sign_in(self.path.split('/')[3])
+            return
+
+        if self.path.startswith('/api/jobs/') and self.path.endswith('/hardcover-sign-out'):
+            self.sign_out_of_hardcover(self.path.split('/')[3])
+            return
+
         if self.path != '/api/jobs':
             self.send_json(404, {'error': 'not found'})
             return
@@ -6808,6 +6944,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         action = body.get('action')
+        if action == ACTION_HARDCOVER:
+            self.start_hardcover(body)
+            return
         if action not in ACTIONS:
             # naming both sides matters: the usual cause is not a bad request but a helper
             # left running from an earlier session, which predates the action being added
@@ -7009,6 +7148,137 @@ class Handler(BaseHTTPRequestHandler):
         thread.start()
 
         self.send_json(202, {'jobId': job.id, 'filetypes': filetypes, 'options': options})
+
+    def start_hardcover(self, body: dict) -> None:
+        """Start Sync with Hardcover - see `run_hardcover`. One at a time with every run."""
+
+        try:
+            dropbox, sign_in = access.sign_ins_from(body)
+        except access.AccessError as e:
+            self.send_json(400, {'error': str(e)})
+            return
+        if not sign_in:
+            self.send_json(400, {'error': strings.ERROR_HARDCOVER_NO_SIGN_IN})
+            return
+        state = hardcover_seal.open_sealed(sign_in['sealed'])
+        if state is None:
+            self.send_json(400, {'error': hardcover_seal.SIGN_IN_AGAIN, 'ended': True})
+            return
+        state = hardcover_seal.ROTATIONS.latest(state)
+        works = hardcover_works(body.get('works'))
+        if works is None:
+            self.send_json(400, {'error': strings.ERROR_HARDCOVER_NO_WORKS})
+            return
+        options = hardcover.read_options(body.get('options'))
+        background = body.get('background') is True
+        library = None
+        if background:
+            if not dropbox:
+                self.send_json(400, {'error': strings.ERROR_BACKGROUND_NEEDS_DROPBOX})
+                return
+            library = dropbox_library.DropboxChannel(dropbox['refreshToken'], dropbox['appKey'])
+        try:
+            log_lines, trim_logs = run_log_settings(body.get('runLogMaxLines'), body.get('trimOldRunLogs'))
+        except ValueError as e:
+            self.send_json(400, {'error': str(e)})
+            return
+        job = Job(ACTION_HARDCOVER, [], '', options, background=background, library=library)
+        job.hardcover_session = hardcover_seal.session_from(state)
+        job.hardcover_works = works
+        job.run_log_max_lines = log_lines
+        job.trim_old_run_logs = trim_logs
+        job.helper = str(body.get('helper') or '')[:300]
+        with Handler.jobs_lock:
+            updating = Handler.updater is not None and Handler.updater.busy()
+            busy = next((j for j in Handler.jobs.values() if not j.done.is_set()), None)
+            if busy is None and not updating: Handler.jobs[job.id] = job
+        if updating:
+            self.send_json(409, {'error': strings.ERROR_RUN_DURING_UPDATE})
+            return
+        if busy is not None:
+            self.send_json(409, {'error': strings.ERROR_RUN_IN_PROGRESS, 'activeJob': busy.id})
+            return
+        threading.Thread(target=run_hardcover, args=(job,), daemon=True).start()
+        self.send_json(202, {'jobId': job.id, 'filetypes': [], 'options': options})
+
+    def send_hardcover_sign_in(self, job_id: str) -> None:
+        """The Hardcover sign-in a sync was lent, handed back once it has ended - the newest
+        refresh token, since Hardcover rotated it - and then forgotten. 409 while the sync is
+        going (the page must not spend it meanwhile); 404 for a sync this helper does not have,
+        or one already collected: the page then asks the reader to sign in again. `ended`
+        says Hardcover refused it, so there is nothing to hand back."""
+
+        with Handler.jobs_lock:
+            job = Handler.jobs.get(job_id)
+        session = job.hardcover_session if job else None
+        if session is None:
+            self.send_json(404, {'error': 'no such sign-in'})
+            return
+        if not job.done.is_set():
+            self.send_json(409, {'error': 'the sync is still going'})
+            return
+        job.hardcover_session = None
+        if session.ended:
+            self.send_json(200, {'ended': True})
+            return
+        # sealed again, as the page keeps it: the newest refresh token, and the access token while good
+        self.send_json(200, {'sealed': hardcover_seal.seal(session.state()),
+                             'account': job.hardcover_account or None})
+
+    def sign_out_of_hardcover(self, job_id: str) -> None:
+        """The reader signed out of Hardcover while the sign-in was lent to this sync: stop the
+        sync if it is going, revoke the sign-in on Hardcover and forget it. 200 `{revoked}` (false
+        when Hardcover could not be told), 404 when this helper holds no sign-in for it."""
+
+        with Handler.jobs_lock:
+            job = Handler.jobs.get(job_id)
+            session = job.hardcover_session if job else None
+            if session is not None:
+                job.hardcover_session = None
+                job.cancel.set()
+        if session is None:
+            self.send_json(404, {'error': 'no such sign-in'})
+            return
+        # the sync may be mid-request with it: stopped above, and a refused token only ends it sooner
+        self.send_json(200, {'revoked': session.revoke()})
+
+    def hardcover_sign_in(self, path: str) -> None:
+        """The Hardcover sign-in, kept by the page only sealed (`hardcover_seal`):
+
+        - `/api/hardcover/sign-in` - the code Hardcover sent back to the page, its PKCE verifier,
+          redirect uri and client id, travelling as a login does: `{sealed, account}`
+        - `/api/hardcover/account` - `{sealed}`: who it is, and the sign-in sealed afresh
+        - `/api/hardcover/sign-out` - `{sealed}`: revoked on Hardcover, `{revoked}`
+
+        A sign-in that has ended, or that this helper cannot open (its key changed), answers 410
+        `{ended}` - never 401, which the page takes for the passcode."""
+
+        try:
+            body = self.read_json()
+        except Exception:
+            self.send_json(400, {'error': 'invalid json'})
+            return
+        try:
+            if path == '/api/hardcover/sign-in':
+                given = access.sealed_part(body, 'hardcover')
+                given = given if isinstance(given, dict) else {}
+                fields = [given.get(name) for name in ('code', 'verifier', 'redirectUri', 'clientId')]
+                if not all(isinstance(value, str) and value and len(value) < 2000 for value in fields):
+                    self.send_json(400, {'error': 'the page sent no Hardcover sign-in to finish'})
+                    return
+                sealed, account = hardcover_seal.sign_in(*fields)
+                self.send_json(200, {'sealed': sealed, 'account': account})
+            elif path == '/api/hardcover/account':
+                sealed, account = hardcover_seal.check(body.get('sealed'))
+                self.send_json(200, {'sealed': sealed, 'account': account})
+            else:
+                self.send_json(200, {'revoked': hardcover_seal.sign_out(body.get('sealed'))})
+        except access.AccessError as e:
+            self.send_json(400, {'error': str(e)})
+        except hardcover_seal.SignInProblem as e:
+            self.send_json(410 if e.ended else 502, {'error': str(e), 'ended': e.ended})
+        except hardcover.HardcoverError as e:
+            self.send_json(502, {'error': str(e)})
 
     def start_update(self) -> None:
         """Update the Windows app to the latest release: 202 once it is downloading, and the
@@ -7354,7 +7624,15 @@ def forget_finished(now: float | None = None) -> list[str]:
         old = [job_id for job_id, job in Handler.jobs.items()
                if job.done.is_set() and job.finished_at is not None
                and now - job.finished_at >= FORGET_FINISHED_SECONDS]
+        # a sign-in nobody collected goes with its job: revoked on Hardcover, not left idle there
+        uncollected = [Handler.jobs[job_id].hardcover_session for job_id in old
+                       if getattr(Handler.jobs[job_id], 'hardcover_session', None) is not None]
         for job_id in old: del Handler.jobs[job_id]
+    for session in uncollected:
+        try:
+            session.revoke()
+        except Exception:
+            pass
     return old
 
 

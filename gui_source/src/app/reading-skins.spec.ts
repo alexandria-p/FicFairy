@@ -6,7 +6,7 @@ import { MemoryStore } from './memory-store';
 import { BROWSER_SKINS_KEY, BUILT_IN_SKINS, DEFAULT_SKIN_KEY, LAYER_SKIN_KEY, ReadingSkins, skinProblem } from './reading-skins';
 import { AO3_READING_SKIN } from './ao3-reading-skin';
 import { ReadingSkinsSettings } from './reading-skins-settings';
-import { hasWorkSkin, shownWork, withAo3Shape, withReadingSkin } from './skin-html';
+import { hasWorkSkin, shownWork, withAo3Shape, withReadingSkin, NO_SCRIPTS_POLICY, withoutScripts } from './skin-html';
 
 /** AO3's downloaded html, as it is shaped - its own small style block, and no #workskin */
 const DOWNLOADED = `<!DOCTYPE html>
@@ -376,6 +376,33 @@ describe('ReadingSkins', () => {
     return shown!.text();
   }
 
+  it('never lets a script in an opened work run - skinned or not, a reading skin chosen or not', async () => {
+    const { library } = setUp(new MemoryStore());
+    const sneaky =
+      '<!DOCTYPE html><html><head><title>A Work</title><script>steal()</script></head>' +
+      '<body><p onclick="steal()">Chapter 1</p></body></html>';
+    const file = new File([sneaky], '1 A Work - Writer 2025-01-01.html', { type: 'text/html' });
+
+    const shown = await opened(library, file);
+
+    const doc = new DOMParser().parseFromString(shown, 'text/html');
+    const policy = doc.head.firstElementChild!;
+    expect(policy.getAttribute('http-equiv')).toBe('Content-Security-Policy');
+    expect(policy.getAttribute('content')).toBe(NO_SCRIPTS_POLICY);
+    expect(shown.startsWith('<!DOCTYPE html>')).toBe(true);
+    expect(await file.text()).toBe(sneaky);
+  });
+
+  it('puts the script block in the head wherever a work has one, or makes one where it has none', () => {
+    const meta = (html: string) =>
+      new DOMParser().parseFromString(withoutScripts(html), 'text/html').head.firstElementChild?.getAttribute('content');
+    expect(meta('<html><HEAD lang="en"><script>x()</script></HEAD><body>a</body></html>')).toBe(NO_SCRIPTS_POLICY);
+    expect(meta('<!doctype html><html lang="en"><body>a</body></html>')).toBe(NO_SCRIPTS_POLICY);
+    expect(meta('<!doctype html><body>a</body>')).toBe(NO_SCRIPTS_POLICY);
+    expect(meta('<p>just a fragment</p>')).toBe(NO_SCRIPTS_POLICY);
+    expect(withoutScripts('<!doctype html><p>a</p>').startsWith('<!doctype html>')).toBe(true);
+  });
+
   it('puts in the work skin a run saved beside the works, for html that was not downloaded again', async () => {
     const store = new MemoryStore();
     const saved = '#workskin .papyrus { font-family: papyrus; }';
@@ -479,13 +506,13 @@ describe('ReadingSkins', () => {
     expect([...library.skinnedWorks()]).toEqual(['1']);
   });
 
-  it('shows a work as it is when the run found it has no skin', async () => {
+  it('shows a work as it is when the run found it has no skin - but for the script block', async () => {
     const store = new MemoryStore();
     await store.write('skins/1.css', new Response(''));
     const { library } = setUp(store);
     const file = new File([DOWNLOADED], '1 A Work - Writer 2025-01-01.html', { type: 'text/html' });
 
-    expect(await opened(library, file)).toBe(DOWNLOADED);
+    expect(await opened(library, file)).toBe(withoutScripts(DOWNLOADED));
   });
 
   it('shows a work with the default skin as it opens, and leaves the file alone', async () => {

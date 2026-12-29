@@ -250,6 +250,25 @@
     <app-reading-skins-settings />
   </details>
 
+  <!-- what every Sync with Hardcover starts with: the same pages as the sync window, which keeps its last choices here too -->
+  @if (hardcoverOffered()) {
+    <details class="group hardcover-options">
+      <summary class="group-head">
+        <h3>Sync with Hardcover</h3>
+        <span class="saved-to" title="Kept in this browser's own storage, on this computer - another browser, or another computer, has its own">Saved to this browser</span>
+      </summary>
+      <p class="hint">
+        What every <em>Sync with Hardcover</em> starts with. Changing them in the sync window changes them here too.
+      </p>
+      <app-hardcover-options part="library" [options]="hardcoverOptions()" (changed)="changeHardcover($event)" />
+      <app-hardcover-options part="journal" [options]="hardcoverOptions()" (changed)="changeHardcover($event)" />
+      <app-hardcover-options part="lists" [options]="hardcoverOptions()" (changed)="changeHardcover($event)" />
+      <div class="part-actions">
+        <button type="button" class="button reset-hardcover" [disabled]="!hardcoverChanged()" (click)="resetHardcover()">Use FicFairy's defaults</button>
+      </div>
+    </details>
+  }
+
 @if (!local) {
     <!-- collapsible: a long list, seldom changed -->
     <details class="group questions" [class.guest-locked]="guest()" [attr.inert]="guest() ? '' : null" [attr.aria-disabled]="guest() ? 'true' : null">

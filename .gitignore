@@ -21,6 +21,8 @@ __pycache__/
 .env
 .env.*
 *.secret
+# the key the helper seals the Hardcover sign-in with, made beside settings.ini
+**/hardcover-seal.key
 *secrets*
 
 /powershell_source/ao3_download_helper/hosted-settings.ini

@@ -1,7 +1,7 @@
 import { DebugMode } from './debug-mode';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_PAGE_CONFIG, HelperConnection } from './helper-connection';
+import { DEFAULT_PAGE_CONFIG, HelperConnection, readPageConfig } from './helper-connection';
 import { Jobs, ServerConfig } from './jobs';
 import {
   ANSWER_DEFAULTS_KEY,
@@ -23,6 +23,7 @@ import { CUSTOM_FONT, CUSTOM_FONT_KEY, FONT_KEY, PALETTES, PALETTE_KEY, paletteB
 import { CHIME_KEY, CHIME_SOUND_KEY, Chime, ChimePlayer } from './chime';
 import { IniSetting, TOAST_MS, UserSettings } from './user-settings';
 import { GuestMode } from './guest';
+import { savedSyncOptions } from './hardcover-sync';
 import { RUN_LOG_LINES_KEY, RUN_LOG_LINES_MIN, TRIM_OLD_RUN_LOGS_KEY } from './run-logs';
 import { VISIT_LOG_LIMIT, VISIT_LOG_LIMIT_KEY, VISIT_LOG_MAX, VISIT_LOG_MIN, VisitLog } from './visit-log';
 
@@ -1221,6 +1222,56 @@ describe('UserSettings', () => {
     await openClear();
     const ids = [...element.querySelectorAll('[data-clear]')].map((x) => x.getAttribute('data-clear'));
     expect(ids).toEqual(['username', 'visitLog', 'dropboxCache', 'library']);
+  });
+
+  // endregion
+
+  // region Sync with Hardcover
+
+  describe('Sync with Hardcover', () => {
+    const offered = () => TestBed.inject(HelperConnection).settings.set(readPageConfig({ hardcoverClientId: '00000000-1111-2222-3333-444444444444' }));
+
+    it('is not shown on a copy built without the sync', async () => {
+      await open();
+      expect(element.querySelector('details.hardcover-options')).toBeNull();
+    });
+
+    it("shows the options every sync starts with - the owner's defaults - and the list privacy first on the lists part", async () => {
+      offered();
+      await open();
+      const section = element.querySelector('details.hardcover-options')!;
+      expect([...section.querySelectorAll('legend')].filter((l) => !l.closest('.ao3-tags')).map((l) => l.textContent!.trim()))
+        .toEqual(['Library entries', 'Journal entries', 'Lists']);
+      const box = (name: string) => section.querySelector<HTMLInputElement>(`input[name=${name}]`)!.checked;
+      expect(['rate', 'bookAo3Tags', 'bookRelationships', 'bookAdditional', 'bookRating', 'bookBookmarkTags', 'bookRecTag', 'bookWarnings'].every(box)).toBe(true);
+      expect(['bookFandoms', 'bookCharacters', 'useBookTags', 'keepBookTags'].some(box)).toBe(false);
+      expect(['journal', 'journalComment', 'bookmarkTags', 'journalRecTag', 'useMainList'].every(box)).toBe(true);
+      expect(['journalAo3Tags', 'useEntryTag', 'keepJournalTags', 'useRecList', 'fandomLists'].some(box)).toBe(false);
+      for (const name of ['status', 'entryPrivacy', 'journalPrivacy', 'listPrivacy'])
+        expect(section.querySelector<HTMLSelectElement>(`select[name=${name}]`)!.value).toBe('3');
+      const lists = [...section.querySelectorAll('fieldset')].at(-1)!;
+      expect(lists.querySelector('label')!.querySelector('select[name=listPrivacy]')).not.toBeNull();
+      expect(section.querySelector<HTMLButtonElement>('.reset-hardcover')!.disabled).toBe(true);
+    });
+
+    it('keeps a change for the next sync, which the sync window starts from, and puts the defaults back', async () => {
+      offered();
+      await open();
+      const section = element.querySelector('details.hardcover-options')!;
+      const fandoms = section.querySelector<HTMLInputElement>('input[name=fandomLists]')!;
+      fandoms.checked = true;
+      fandoms.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+      expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).fandomLists).toBe(true);
+      expect(savedSyncOptions().fandomLists).toBe(true);
+      // no sync, so no fandoms to tick here - each sync ticks its own
+      expect(section.querySelector('.in-settings')!.textContent).toContain('every fandom starts unticked');
+
+      section.querySelector<HTMLButtonElement>('.reset-hardcover')!.click();
+      fixture.detectChanges();
+      expect(savedSyncOptions().fandomLists).toBe(false);
+      expect(section.querySelector<HTMLInputElement>('input[name=fandomLists]')!.checked).toBe(false);
+    });
   });
 
   // endregion

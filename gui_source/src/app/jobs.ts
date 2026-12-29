@@ -13,7 +13,6 @@ import { HelperConnection } from './helper-connection';
 import { DropboxHandover } from './dropbox';
 import type { AppStatus } from './updates';
 import type { HardcoverRunInfo } from './hardcover-history';
-import { isHardcoverRun, staleSync } from './hardcover-history';
 
 /**
  * Talks to the local helper (ao3downloader.server) that actually performs downloads.
@@ -409,6 +408,8 @@ export interface RunHistory {
   skinsPending?: string[];
   /** works whose work skin the run saved as css */
   skinsSaved?: string[];
+  /** works the run found to have no work skin - absent on a record from before */
+  skinsNone?: string[];
   /** older copies marked for removal, and what became of each - absent on older runs */
   removals?: RunRemoval[];
   error: string;
@@ -564,6 +565,13 @@ export interface WorkFailure {
 
 export interface JobEvent {
   type: string;
+  /** on a `hardcoverProgress` event: the step in hand, with `done` of `total` (0: no count yet) */
+  label?: string;
+  /** on a `hardcoverResult` event: what the sync did, and how many requests it sent */
+  result?: unknown;
+  requests?: number;
+  /** on a `failed` event of Sync with Hardcover: Hardcover ended the sign-in */
+  signInEnded?: boolean;
   text?: string;
   /** a `message` event's: when the helper said it, in UTC */
   at?: string;
@@ -753,6 +761,29 @@ export interface ActiveRun {
 }
 
 /** the helper's answer when a run is already in progress */
+/** what starting Sync with Hardcover sends - see `Jobs.startHardcover` */
+export interface HardcoverStart {
+  options: Record<string, unknown>;
+  /** the works to sync, from the index this page holds, without their reading history */
+  works: Record<string, unknown>[];
+  background: boolean;
+  /** the sign-in, sealed by the helper - see `HardcoverSession` */
+  hardcover: { sealed: string };
+  dropbox?: DropboxHandover | null;
+  runLogMaxLines?: number;
+  trimOldRunLogs?: boolean;
+}
+
+/** a Hardcover sign-in as the helper answers it: sealed, and who it is */
+export interface SealedHardcover {
+  sealed: string;
+  account: { id: number; username: string; allowed: boolean };
+}
+
+export type CollectedSignIn =
+  | { state: 'back'; sealed: string }
+  | { state: 'ended' | 'going' | 'gone' };
+
 export class RunInProgressError extends Error {
   constructor(
     message: string,
@@ -935,11 +966,8 @@ export class Jobs {
       // caller has the history in hand (the History tab), whose runs are then marked in place
       // so it need not read it all again
       const unsettled = (history ?? (await readUnsettledRuns(store))).filter((run) => run.status === 'running');
-      // a Hardcover sync is the page's, not the helper's: only one left by a closed page is marked
-      for (const run of unsettled.filter((run) => staleSync(run))) {
-        if (await markInterrupted(store, run)) settled++;
-      }
-      const running = unsettled.filter((run) => !isHardcoverRun(run) && this.isThisHelpers(run));
+      // a Hardcover sync is the helper's too now (`run_hardcover`), settled the same way
+      const running = unsettled.filter((run) => this.isThisHelpers(run));
       if (!running.length) return settled;
       const answered = await this.activeJobs();
       if (answered === null) return settled;
@@ -1129,6 +1157,109 @@ export class Jobs {
     if (!response.ok) throw new Error(answer?.error ?? `request failed (${response.status})`);
     this.forgetHistory();
     return answer.jobId as string;
+  }
+
+  /**
+   * Start Sync with Hardcover on the helper (`run_hardcover`). The Hardcover sign-in is lent -
+   * sealed with the login when this page has the helper's key, as a background run's Dropbox
+   * sign-in is - and collected again with `collectHardcoverSignIn` once the sync has ended.
+   */
+  async startHardcover(request: HardcoverStart): Promise<string> {
+    const { hardcover, dropbox, ...rest } = request;
+    const login = await this.helper.sealLogin('', '', { hardcover, ...(dropbox ? { dropbox } : {}) });
+    const response = await this.helper.call(`/api/jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'hardcover', ...rest, ...login, helper: this.helper.settings().helperUrl }),
+    });
+    const answer = await response.json().catch(() => null);
+    if (response.status === 409) {
+      throw new RunInProgressError(answer?.error ?? 'A run is already in progress.', answer?.activeJob ?? '');
+    }
+    if (!response.ok) throw new Error(answer?.error ?? `request failed (${response.status})`);
+    this.forgetHistory();
+    return answer.jobId as string;
+  }
+
+  /**
+   * The Hardcover sign-in a sync was lent, back from the helper once the sync has ended: the
+   * newest refresh token (Hardcover rotated it), `ended` when Hardcover refused it, `going`
+   * while the sync still runs, `gone` when the helper no longer has it (restarted, or an hour
+   * passed), or null when the helper did not answer - try again later.
+   */
+  async collectHardcoverSignIn(jobId: string): Promise<CollectedSignIn | null> {
+    try {
+      const response = await this.helper.call(`/api/jobs/${jobId}/hardcover-sign-in`, { method: 'POST' });
+      if (response.status === 409) return { state: 'going' };
+      if (response.status === 404) return { state: 'gone' };
+      if (!response.ok) return null;
+      const body = (await response.json()) as { sealed?: string; ended?: boolean };
+      if (body.ended) return { state: 'ended' };
+      return body.sealed ? { state: 'back', sealed: body.sealed } : { state: 'gone' };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Finish a Hardcover sign-in: the code Hardcover sent back, for the helper to trade for the
+   * tokens. Travels as a login does (sealed to a hosted helper). Answers the sign-in sealed - the
+   * page never sees a token - and the account.
+   */
+  async hardcoverSignIn(finish: { code: string; verifier: string; redirectUri: string; clientId: string }): Promise<SealedHardcover> {
+    const login = await this.helper.sealLogin('', '', { hardcover: finish });
+    const response = await this.helper.call('/api/hardcover/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(login),
+    });
+    const answer = await response.json().catch(() => null);
+    if (!response.ok || !answer?.sealed) throw new Error(answer?.error ?? `the helper answered ${response.status}`);
+    return { sealed: answer.sealed, account: answer.account };
+  }
+
+  /** Who the sealed sign-in is, through the helper, and the sign-in sealed afresh - or `ended`. */
+  async hardcoverAccount(sealed: string): Promise<({ state: 'ok' } & SealedHardcover) | { state: 'ended' }> {
+    const response = await this.helper.call('/api/hardcover/account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sealed }),
+    });
+    const answer = await response.json().catch(() => null);
+    if (response.status === 410) return { state: 'ended' };
+    if (!response.ok || !answer?.sealed) throw new Error(answer?.error ?? `the helper answered ${response.status}`);
+    return { state: 'ok', sealed: answer.sealed, account: answer.account };
+  }
+
+  /** Revoke the sealed sign-in on Hardcover, through the helper - the only one that can open it. */
+  async hardcoverSignOut(sealed: string): Promise<boolean> {
+    try {
+      const response = await this.helper.call('/api/hardcover/sign-out', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sealed }),
+      });
+      if (!response.ok) return false;
+      return ((await response.json()) as { revoked?: boolean }).revoked === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Sign out of Hardcover while the sign-in is lent to a sync: the helper stops the sync, revokes
+   * the sign-in on Hardcover and forgets it. True when Hardcover took the revoke - or the helper no
+   * longer had it (it restarted, or revoked it as it forgot the sync), leaving nothing to revoke.
+   */
+  async signOutOfHardcover(jobId: string): Promise<boolean> {
+    try {
+      const response = await this.helper.call(`/api/jobs/${jobId}/hardcover-sign-out`, { method: 'POST' });
+      if (response.status === 404) return true;
+      if (!response.ok) return false;
+      return ((await response.json()) as { revoked?: boolean }).revoked === true;
+    } catch {
+      return false;
+    }
   }
 
   /**

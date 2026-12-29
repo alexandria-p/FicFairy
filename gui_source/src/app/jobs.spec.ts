@@ -251,3 +251,64 @@ describe('Jobs.loadRetryableRun', () => {
     expect(sent[0].map((r) => r.id)).toEqual(['b', 'a']);
   });
 });
+
+describe('Sync with Hardcover on the helper', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('starts the sync with the sign-in in the request, and says a run already going', async () => {
+    const fetching = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      return body.works.length
+        ? new Response(JSON.stringify({ jobId: 'job-1' }), { status: 202 })
+        : new Response(JSON.stringify({ error: 'busy', activeJob: 'other' }), { status: 409 });
+    });
+    vi.stubGlobal('fetch', fetching);
+    const start = (works: Record<string, unknown>[]) =>
+      new Jobs().startHardcover({ options: {}, works, background: false, hardcover: { sealed: 'SEALED-1' } });
+
+    expect(await start([{ id: '1' }])).toBe('job-1');
+    const sent = JSON.parse(String(fetching.mock.calls[0][1]!.body));
+    expect(sent).toMatchObject({ action: 'hardcover', works: [{ id: '1' }], hardcover: { sealed: 'SEALED-1' } });
+    await expect(start([])).rejects.toThrow('busy');
+  });
+
+  it('collects the sign-in back once the sync has ended, and tells going and gone apart', async () => {
+    const answers: Record<string, Response> = {
+      done: new Response(JSON.stringify({ sealed: 'SEALED-9' })),
+      going: new Response('{}', { status: 409 }),
+      gone: new Response('{}', { status: 404 }),
+      ended: new Response(JSON.stringify({ ended: true })),
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => answers[String(url).split('/').at(-2)!]));
+    const jobs = new Jobs();
+    expect(await jobs.collectHardcoverSignIn('done')).toEqual({ state: 'back', sealed: 'SEALED-9' });
+    expect(await jobs.collectHardcoverSignIn('going')).toEqual({ state: 'going' });
+    expect(await jobs.collectHardcoverSignIn('gone')).toEqual({ state: 'gone' });
+    expect(await jobs.collectHardcoverSignIn('ended')).toEqual({ state: 'ended' });
+  });
+
+  it('signs in, checks the account and signs out through the helper, sending it only the sealed sign-in', async () => {
+    const asked: { url: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      asked.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+      if (String(url).endsWith('/sign-in')) return new Response(JSON.stringify({ sealed: 'S1', account: { id: 7, username: 'r', allowed: true } }));
+      if (String(url).endsWith('/account')) {
+        return asked.at(-1)!.body['sealed'] === 'old'
+          ? new Response(JSON.stringify({ ended: true }), { status: 410 })
+          : new Response(JSON.stringify({ sealed: 'S2', account: { id: 7, username: 'r', allowed: true } }));
+      }
+      return new Response(JSON.stringify({ revoked: true }));
+    }));
+    const jobs = new Jobs();
+
+    expect(await jobs.hardcoverSignIn({ code: 'c', verifier: 'v', redirectUri: 'https://page/', clientId: 'id' }))
+      .toMatchObject({ sealed: 'S1' });
+    expect(asked[0].body).toMatchObject({ hardcover: { code: 'c', verifier: 'v' } });
+    expect(await jobs.hardcoverAccount('S1')).toMatchObject({ state: 'ok', sealed: 'S2' });
+    expect(await jobs.hardcoverAccount('old')).toEqual({ state: 'ended' });
+    expect(await jobs.hardcoverSignOut('S2')).toBe(true);
+    expect(asked.map((a) => a.url.replace(/^.*\/api/, '/api'))).toEqual([
+      '/api/hardcover/sign-in', '/api/hardcover/account', '/api/hardcover/account', '/api/hardcover/sign-out',
+    ]);
+  });
+});
