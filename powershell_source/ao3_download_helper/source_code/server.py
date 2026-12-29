@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import requests
 
-from source_code import access, dropbox_library, exceptions, fichub, hardcover, settings_file, indexing, naming, parse_soup, parse_text, progress, runs, strings, updater as updates
+from source_code import access, dropbox_library, exceptions, fichub, hardcover, hardcover_seal, settings_file, indexing, naming, parse_soup, parse_text, progress, runs, strings, updater as updates
 from source_code.actions import shared
 from source_code.ao3 import REASON_MAINTENANCE, SKIN_NOTES, SORT_DATE_SELECTORS, failure_reason, Ao3, index_gaps, was_bookmark
 from source_code.fileio import FileOps
@@ -1597,6 +1597,9 @@ def run_job(job: Job, password: str) -> None:
         # not keep the token for that long
         job.library = None
         job.finish()
+
+
+HARDCOVER_SIGN_IN_PATHS = ('/api/hardcover/sign-in', '/api/hardcover/account', '/api/hardcover/sign-out')
 
 
 class HardcoverRecord(runs.RunRecord):
@@ -6844,6 +6847,10 @@ class Handler(BaseHTTPRequestHandler):
             self.save_settings_file()
             return
 
+        if self.path in HARDCOVER_SIGN_IN_PATHS:
+            self.hardcover_sign_in(self.path)
+            return
+
         if self.path == '/api/runs/floors':
             # the page reads the run history out of the library it holds, and asks which of
             # those runs a quick scan may measure back to
@@ -7153,6 +7160,11 @@ class Handler(BaseHTTPRequestHandler):
         if not sign_in:
             self.send_json(400, {'error': strings.ERROR_HARDCOVER_NO_SIGN_IN})
             return
+        state = hardcover_seal.open_sealed(sign_in['sealed'])
+        if state is None:
+            self.send_json(400, {'error': hardcover_seal.SIGN_IN_AGAIN, 'ended': True})
+            return
+        state = hardcover_seal.ROTATIONS.latest(state)
         works = hardcover_works(body.get('works'))
         if works is None:
             self.send_json(400, {'error': strings.ERROR_HARDCOVER_NO_WORKS})
@@ -7171,7 +7183,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(400, {'error': str(e)})
             return
         job = Job(ACTION_HARDCOVER, [], '', options, background=background, library=library)
-        job.hardcover_session = hardcover.HardcoverSession(sign_in['refreshToken'], sign_in['clientId'])
+        job.hardcover_session = hardcover_seal.session_from(state)
         job.hardcover_works = works
         job.run_log_max_lines = log_lines
         job.trim_old_run_logs = trim_logs
@@ -7209,7 +7221,8 @@ class Handler(BaseHTTPRequestHandler):
         if session.ended:
             self.send_json(200, {'ended': True})
             return
-        self.send_json(200, {'refreshToken': session.refresh_token,
+        # sealed again, as the page keeps it: the newest refresh token, and the access token while good
+        self.send_json(200, {'sealed': hardcover_seal.seal(session.state()),
                              'account': job.hardcover_account or None})
 
     def sign_out_of_hardcover(self, job_id: str) -> None:
@@ -7228,6 +7241,44 @@ class Handler(BaseHTTPRequestHandler):
             return
         # the sync may be mid-request with it: stopped above, and a refused token only ends it sooner
         self.send_json(200, {'revoked': session.revoke()})
+
+    def hardcover_sign_in(self, path: str) -> None:
+        """The Hardcover sign-in, kept by the page only sealed (`hardcover_seal`):
+
+        - `/api/hardcover/sign-in` - the code Hardcover sent back to the page, its PKCE verifier,
+          redirect uri and client id, travelling as a login does: `{sealed, account}`
+        - `/api/hardcover/account` - `{sealed}`: who it is, and the sign-in sealed afresh
+        - `/api/hardcover/sign-out` - `{sealed}`: revoked on Hardcover, `{revoked}`
+
+        A sign-in that has ended, or that this helper cannot open (its key changed), answers 410
+        `{ended}` - never 401, which the page takes for the passcode."""
+
+        try:
+            body = self.read_json()
+        except Exception:
+            self.send_json(400, {'error': 'invalid json'})
+            return
+        try:
+            if path == '/api/hardcover/sign-in':
+                given = access.sealed_part(body, 'hardcover')
+                given = given if isinstance(given, dict) else {}
+                fields = [given.get(name) for name in ('code', 'verifier', 'redirectUri', 'clientId')]
+                if not all(isinstance(value, str) and value and len(value) < 2000 for value in fields):
+                    self.send_json(400, {'error': 'the page sent no Hardcover sign-in to finish'})
+                    return
+                sealed, account = hardcover_seal.sign_in(*fields)
+                self.send_json(200, {'sealed': sealed, 'account': account})
+            elif path == '/api/hardcover/account':
+                sealed, account = hardcover_seal.check(body.get('sealed'))
+                self.send_json(200, {'sealed': sealed, 'account': account})
+            else:
+                self.send_json(200, {'revoked': hardcover_seal.sign_out(body.get('sealed'))})
+        except access.AccessError as e:
+            self.send_json(400, {'error': str(e)})
+        except hardcover_seal.SignInProblem as e:
+            self.send_json(410 if e.ended else 502, {'error': str(e), 'ended': e.ended})
+        except hardcover.HardcoverError as e:
+            self.send_json(502, {'error': str(e)})
 
     def start_update(self) -> None:
         """Update the Windows app to the latest release: 202 once it is downloading, and the

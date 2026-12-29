@@ -767,14 +767,21 @@ export interface HardcoverStart {
   /** the works to sync, from the index this page holds, without their reading history */
   works: Record<string, unknown>[];
   background: boolean;
-  hardcover: { refreshToken: string; clientId: string };
+  /** the sign-in, sealed by the helper - see `HardcoverSession` */
+  hardcover: { sealed: string };
   dropbox?: DropboxHandover | null;
   runLogMaxLines?: number;
   trimOldRunLogs?: boolean;
 }
 
+/** a Hardcover sign-in as the helper answers it: sealed, and who it is */
+export interface SealedHardcover {
+  sealed: string;
+  account: { id: number; username: string; allowed: boolean };
+}
+
 export type CollectedSignIn =
-  | { state: 'back'; refreshToken: string }
+  | { state: 'back'; sealed: string }
   | { state: 'ended' | 'going' | 'gone' };
 
 export class RunInProgressError extends Error {
@@ -1186,11 +1193,56 @@ export class Jobs {
       if (response.status === 409) return { state: 'going' };
       if (response.status === 404) return { state: 'gone' };
       if (!response.ok) return null;
-      const body = (await response.json()) as { refreshToken?: string; ended?: boolean };
+      const body = (await response.json()) as { sealed?: string; ended?: boolean };
       if (body.ended) return { state: 'ended' };
-      return body.refreshToken ? { state: 'back', refreshToken: body.refreshToken } : { state: 'gone' };
+      return body.sealed ? { state: 'back', sealed: body.sealed } : { state: 'gone' };
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Finish a Hardcover sign-in: the code Hardcover sent back, for the helper to trade for the
+   * tokens. Travels as a login does (sealed to a hosted helper). Answers the sign-in sealed - the
+   * page never sees a token - and the account.
+   */
+  async hardcoverSignIn(finish: { code: string; verifier: string; redirectUri: string; clientId: string }): Promise<SealedHardcover> {
+    const login = await this.helper.sealLogin('', '', { hardcover: finish });
+    const response = await this.helper.call('/api/hardcover/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(login),
+    });
+    const answer = await response.json().catch(() => null);
+    if (!response.ok || !answer?.sealed) throw new Error(answer?.error ?? `the helper answered ${response.status}`);
+    return { sealed: answer.sealed, account: answer.account };
+  }
+
+  /** Who the sealed sign-in is, through the helper, and the sign-in sealed afresh - or `ended`. */
+  async hardcoverAccount(sealed: string): Promise<({ state: 'ok' } & SealedHardcover) | { state: 'ended' }> {
+    const response = await this.helper.call('/api/hardcover/account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sealed }),
+    });
+    const answer = await response.json().catch(() => null);
+    if (response.status === 410) return { state: 'ended' };
+    if (!response.ok || !answer?.sealed) throw new Error(answer?.error ?? `the helper answered ${response.status}`);
+    return { state: 'ok', sealed: answer.sealed, account: answer.account };
+  }
+
+  /** Revoke the sealed sign-in on Hardcover, through the helper - the only one that can open it. */
+  async hardcoverSignOut(sealed: string): Promise<boolean> {
+    try {
+      const response = await this.helper.call('/api/hardcover/sign-out', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sealed }),
+      });
+      if (!response.ok) return false;
+      return ((await response.json()) as { revoked?: boolean }).revoked === true;
+    } catch {
+      return false;
     }
   }
 

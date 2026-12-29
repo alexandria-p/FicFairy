@@ -11,11 +11,16 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from source_code import access, dropbox_library, hardcover, progress, runs, server, strings
+from source_code import access, dropbox_library, hardcover, hardcover_seal, progress, runs, server, strings
 from test.test_background import DROPBOX, FakeDropbox
 
 
-SIGN_IN = {'refreshToken': 'refresh-1', 'clientId': '00000000-1111-2222-3333-444444444444'}
+STATE = {'refreshToken': 'refresh-1', 'clientId': '00000000-1111-2222-3333-444444444444'}
+
+
+def sealed_sign_in() -> dict:
+    """The sign-in as the page keeps it: sealed under this helper's key (each test's own)."""
+    return {'sealed': hardcover_seal.seal(STATE)}
 WORK = {'id': '1', 'title': 'Fic 1', 'link': 'https://archiveofourown.org/works/1', 'authors': ['a']}
 
 
@@ -35,7 +40,7 @@ def starting(body: dict, path: str = '/api/jobs'):
 
 
 def a_sync(**extra):
-    return starting({'action': server.ACTION_HARDCOVER, 'hardcover': SIGN_IN, 'works': [WORK],
+    return starting({'action': server.ACTION_HARDCOVER, 'hardcover': sealed_sign_in(), 'works': [WORK],
                      'options': {'scope': 'all'}, **extra})
 
 
@@ -55,11 +60,15 @@ def test_a_sync_starts_holding_the_sign_in_it_was_lent_and_the_works_it_was_sent
 
 @pytest.mark.parametrize('body, says', [
     ({'hardcover': None, 'works': [WORK]}, strings.ERROR_HARDCOVER_NO_SIGN_IN),
-    ({'hardcover': {'refreshToken': 'x'}, 'works': [WORK]}, strings.ERROR_HARDCOVER_NO_SIGN_IN),
-    ({'hardcover': SIGN_IN, 'works': 'everything'}, strings.ERROR_HARDCOVER_NO_WORKS),
-    ({'hardcover': SIGN_IN, 'works': [WORK, {'title': 'no id'}]}, strings.ERROR_HARDCOVER_NO_WORKS),
+    # the old, unsealed shape is no sign-in at all
+    ({'hardcover': {'refreshToken': 'x', 'clientId': 'y'}, 'works': [WORK]}, strings.ERROR_HARDCOVER_NO_SIGN_IN),
+    # sealed by something else - or under a key this helper no longer has
+    ({'hardcover': {'sealed': 'not-sealed-here'}, 'works': [WORK]}, hardcover_seal.SIGN_IN_AGAIN),
+    ({'hardcover': 'SIGNED', 'works': 'everything'}, strings.ERROR_HARDCOVER_NO_WORKS),
+    ({'hardcover': 'SIGNED', 'works': [WORK, {'title': 'no id'}]}, strings.ERROR_HARDCOVER_NO_WORKS),
 ])
 def test_a_sync_without_a_sign_in_or_works_is_refused_before_anything_starts(body, says):
+    if body['hardcover'] == 'SIGNED': body = {**body, 'hardcover': sealed_sign_in()}
     sent = starting({'action': server.ACTION_HARDCOVER, **body})
     assert sent['status'] == 400
     assert sent['body']['error'] == says
@@ -97,16 +106,17 @@ def test_the_hardcover_sign_in_travels_inside_the_sealed_login(monkeypatch):
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption()).decode())
     access._KEYS.clear()
+    sign_in = sealed_sign_in()
     login = {'username': '', 'password': '', 'sent': time.time() * 1000, 'nonce': 'hardcover-1',
-             'hardcover': SIGN_IN, 'dropbox': DROPBOX}
+             'hardcover': sign_in, 'dropbox': DROPBOX}
     sealed = base64.b64encode(key.public_key().encrypt(json.dumps(login).encode(), padding.OAEP(
         mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(),
         label=None))).decode()
     try:
-        assert access.sign_ins_from({'credentials': sealed}) == (DROPBOX, SIGN_IN)
+        assert access.sign_ins_from({'credentials': sealed}) == (DROPBOX, sign_in)
         # sent beside it in the clear, it is refused: a helper with a key takes only a sealed one
         with pytest.raises(access.AccessError):
-            access.sign_ins_from({'hardcover': SIGN_IN})
+            access.sign_ins_from({'hardcover': sign_in})
     finally:
         access._KEYS.clear()
 
@@ -125,12 +135,14 @@ def test_the_sign_in_is_handed_back_once_and_only_once_the_sync_has_ended():
 
     going = collecting(job.id)
     assert going['status'] == 409
-    assert 'refreshToken' not in going['body']
+    assert 'sealed' not in going['body']
 
     job.done.set()
     back = collecting(job.id)
     assert back['status'] == 200
-    assert back['body']['refreshToken'] == 'refresh-9'
+    # sealed again, as the page keeps it - the newest refresh token inside
+    assert 'refresh-9' not in json.dumps(back['body'])
+    assert hardcover_seal.open_sealed(back['body']['sealed'])['refreshToken'] == 'refresh-9'
     # forgotten: a second ask finds nothing
     assert collecting(job.id)['status'] == 404
     assert job.hardcover_session is None

@@ -1,5 +1,5 @@
 import { Component, computed, inject, input, output, signal } from '@angular/core';
-import { HardcoverApi, HardcoverBrowser, HardcoverSession, MEMBERSHIP_URL } from './hardcover';
+import { HardcoverSession, MEMBERSHIP_URL } from './hardcover';
 import { HardcoverState } from './hardcover-state';
 import {
   CreateOrder,
@@ -80,7 +80,6 @@ function savedOptions(): SyncOptions {
 })
 export class HardcoverDialog {
   protected readonly session = inject(HardcoverSession);
-  private readonly browser = inject(HardcoverBrowser);
   private readonly state = inject(HardcoverState);
   private readonly library = inject(Library);
   private readonly jobs = inject(Jobs);
@@ -315,15 +314,11 @@ export class HardcoverDialog {
     await this.session.signOut();
   }
 
-  private api(): HardcoverApi {
-    return new HardcoverApi(this.session, this.browser);
-  }
-
   private async check(): Promise<void> {
     this.checking.set(true);
     this.problem.set('');
     try {
-      await this.session.checkAccount(this.api());
+      await this.session.checkAccount();
     } catch (error) {
       this.problem.set(`Could not check your Hardcover account. ${error instanceof Error ? error.message : ''}`.trim());
     } finally {

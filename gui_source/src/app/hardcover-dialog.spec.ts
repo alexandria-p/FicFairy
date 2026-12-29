@@ -373,7 +373,7 @@ describe('the Sync with Hardcover window', () => {
       let closeStream: (() => void) | null = null;
       session.lend = async (start) => {
         calls.lent++;
-        return start({ refreshToken: 'refresh-1', clientId: '00000000-1111-2222-3333-444444444444' });
+        return start({ sealed: 'SEALED-1' });
       };
       session.collect = async () => {
         calls.collected++;
@@ -407,7 +407,7 @@ describe('the Sync with Hardcover window', () => {
       w.fixture.detectChanges();
 
       expect(w.calls.lent).toBe(1);
-      expect(w.calls.sent!.hardcover.refreshToken).toBe('refresh-1');
+      expect(w.calls.sent!.hardcover.sealed).toBe('SEALED-1');
       expect(w.calls.sent!.background).toBe(false);
       expect(w.calls.sent!.works).toEqual([{ id: '1', title: 'Fic 1', link: 'https://archiveofourown.org/works/1', authors: ['a'] }]);
 

@@ -264,13 +264,26 @@ def sign_ins_from(body: dict) -> tuple[dict | None, dict | None]:
 
 
 def hardcover_from(value) -> dict | None:
-    """A Hardcover sign-in as the page lends it, or None when there is none or it is not one."""
+    """A Hardcover sign-in as the page lends it - `{sealed}`, the blob only this helper can open
+    (`hardcover_seal`) - or None when there is none or it is not one."""
 
     if not isinstance(value, dict): return None
-    token, client = value.get('refreshToken'), value.get('clientId')
-    if not isinstance(token, str) or not token or not isinstance(client, str) or not client:
-        return None
-    return {'refreshToken': token, 'clientId': client}
+    sealed = value.get('sealed')
+    return {'sealed': sealed} if isinstance(sealed, str) and sealed else None
+
+
+def sealed_part(body: dict, name: str):
+    """One part of what a request carries the way a login travels: inside the sealed blob when
+    there is a key, and only so; in the clear to a helper on this computer. Raises AccessError for
+    a plain request to a helper that only takes sealed ones."""
+
+    key = private_key()
+    if key is None: return body.get(name)
+    sealed = body.get('credentials')
+    if not isinstance(sealed, str) or not sealed:
+        raise AccessError('this helper only accepts an encrypted sign-in, and the page sent '
+                          'a plain one - the page was built without the public key')
+    return open_login(sealed, key, whole=True).get(name)
 
 
 def dropbox_from(value) -> dict | None:

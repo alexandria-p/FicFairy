@@ -1854,6 +1854,46 @@ class HardcoverSession:
         self.ended = True
         self.forget_access_token()
 
+    def state(self) -> dict:
+        """Everything needed to carry on with this sign-in later, for `hardcover_seal` to seal:
+        the refresh token, and the access token while it is good - so checking the account
+        again within the week asks Hardcover for no new tokens at all."""
+
+        return {'refreshToken': self.refresh_token, 'clientId': self.client_id,
+                'accessToken': self._access, 'expiresAt': self._expires_at}
+
+    def restore_access(self, access_token, expires_at) -> None:
+        """Take back an access token `state` kept, while it is still good."""
+
+        if isinstance(access_token, str) and access_token and _is_number(expires_at) \
+                and self._now() < expires_at - EXPIRY_MARGIN_SECONDS:
+            self._access, self._expires_at = access_token, float(expires_at)
+
+    def exchange_code(self, code: str, verifier: str, redirect_uri: str) -> None:
+        """Finish a sign-in: the code Hardcover sent back to the page, for the tokens (PKCE - the
+        verifier proves this is the sign-in the page started)."""
+
+        try:
+            response = self._post(TOKEN_URL, data={'grant_type': 'authorization_code', 'code': code,
+                                                   'code_verifier': verifier, 'redirect_uri': redirect_uri,
+                                                   'client_id': self.client_id},
+                                  headers={'content-type': 'application/x-www-form-urlencoded'}, timeout=TIMEOUT_SECONDS)
+        except requests.RequestException as error:
+            raise HardcoverError(f'Could not reach Hardcover ({type(error).__name__}).') from None
+        if not 200 <= response.status_code < 300:
+            raise HardcoverError(f'Hardcover would not finish the sign-in ({response.status_code}).', response.status_code)
+        try:
+            tokens = json.loads(_body_text(response))
+        except ValueError:
+            raise HardcoverError('Hardcover answered the sign-in with something that is not JSON.') from None
+        tokens = tokens if isinstance(tokens, dict) else {}
+        if not isinstance(tokens.get('refresh_token'), str) or not tokens['refresh_token']:
+            raise HardcoverError('Hardcover sent no refresh token.')
+        self.refresh_token, self.ended = tokens['refresh_token'], False
+        self._access = tokens['access_token'] if isinstance(tokens.get('access_token'), str) else ''
+        expires = tokens.get('expires_in')
+        self._expires_at = self._now() + (expires if _is_number(expires) else 3600)
+
     def revoke(self) -> bool:
         """Sign out on Hardcover too, then forget both tokens - so the session leaves the reader's
         authorized apps rather than sitting there idle. True when Hardcover took it (or there was
