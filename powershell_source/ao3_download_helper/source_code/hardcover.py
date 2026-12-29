@@ -314,6 +314,11 @@ READING_STATUSES = [
 # fields per request, below Hardcover's burst so a request is never refused for its size
 BATCH = 8
 LOOKUP_CHUNK = 50
+# titles asked for in one lookup: a title is not looked up by id, and 50 at once ran past
+# Hardcover's 30 seconds a query (a 408), so fewer go at a time, and a lookup that times out
+# is split in half until one title is asked alone
+TITLE_CHUNK = 10
+TIMED_OUT = 408
 # marks the journal note the sync wrote, so it never touches the reader's own notes
 NOTE_MARK = 'ficfairy'
 PRIVACIES = (1, 2, 3)
@@ -898,6 +903,8 @@ class HardcoverSync:
         self.filing: dict | None = None
         # works whose book this sync made - filed already, so never looked at again in the same sync
         self.made_now: set[str] = set()
+        # works Hardcover timed out looking for: neither found nor known to be missing, so no book is made for them
+        self.unlooked: set[str] = set()
         self._warning_category: str | None = None
         # every request Hardcover refused, in the sync's log with its status and what Hardcover said
         api.on_failure = self.report.line
@@ -1003,7 +1010,10 @@ class HardcoverSync:
                 return self.result
 
             books = found if found is not None else self._find_books(todo)
-            missing = [w for w in todo if w['id'] not in books]
+            for work in todo:
+                if work['id'] in self.unlooked:
+                    self._fail(work, 'Hardcover timed out looking for it - try syncing again')
+            missing = [w for w in todo if w['id'] not in books and w['id'] not in self.unlooked]
             if missing: self._make_books(missing, books)
 
             # profile entries go in the same order fics are added in, so a sync stopped part-way has done the ones that matter most
@@ -1055,16 +1065,16 @@ class HardcoverSync:
         self.report.line(f'Looking for {len(unknown)} fics on Hardcover...')
         done = 0
         self.report.progress(0, len(unknown), 'Looking for fics on Hardcover')
-        for group in _chunks(unknown, LOOKUP_CHUNK):
+        for group in _chunks(unknown, TITLE_CHUNK):
             titles: list = []
             for w in group:
                 if w.get('title') not in titles: titles.append(w.get('title'))
-            data = self.api.query(
-                'query ($titles: [String!]) { books(where: {title: {_in: $titles}}, limit: 1000) { id slug title contributions { author { name } } } }',
-                {'titles': titles},
-            )
-            rows = _rows(data, 'books')
+            rows, timed_out = self._books_titled(titles)
             for work in group:
+                if work.get('title') in timed_out:
+                    # not known to be missing: a book made for it now could be a second copy of one already there
+                    self.unlooked.add(work['id'])
+                    continue
                 for row in rows:
                     names = [_text(_get(c, 'author', 'name')) for c in _list(row.get('contributions'))]
                     if same_book(row.get('title'), names, work):
@@ -1076,6 +1086,25 @@ class HardcoverSync:
         found = sum(1 for w in unknown if w['id'] in books)
         self.report.line(f'{found} of {len(unknown)} found on Hardcover.')
         return books
+
+    def _books_titled(self, titles: list) -> tuple[list, set]:
+        """The books with any of these titles, and the titles Hardcover timed out on even asked alone."""
+
+        try:
+            data = self.api.query(
+                'query ($titles: [String!]) { books(where: {title: {_in: $titles}}, limit: 1000) { id slug title contributions { author { name } } } }',
+                {'titles': titles},
+            )
+        except HardcoverError as error:
+            if error.status != TIMED_OUT: raise
+            if len(titles) == 1:
+                self.report.line(f'Hardcover timed out looking for "{titles[0]}" - it is left for the next sync.')
+                return [], {titles[0]}
+            half = (len(titles) + 1) // 2
+            first, missed = self._books_titled(titles[:half])
+            rest, also = self._books_titled(titles[half:])
+            return first + rest, missed | also
+        return _rows(data, 'books'), set()
 
     def _allowance(self) -> int:
         """How many new books this account may still make today - never more than Hardcover allows."""

@@ -90,6 +90,10 @@ class FakeHardcover:
         self.next = 1000
         self.on_failure = None
         self.on_waiting = None
+        # a title lookup asking for more than this many titles, or for any title in `slowTitles`
+        # among others or alone, answers 408 as Hardcover does past its 30 seconds a query
+        self.timesOutPast = math.inf
+        self.slowTitles: set[str] = set()
 
     def query(self, query: str, variables: dict | None = None, cost: int = 1):
         variables = {} if variables is None else variables
@@ -110,6 +114,8 @@ class FakeHardcover:
             return {'books': [{'literary_type_id': 1, 'editions': [{'reading_format_id': 4, 'edition_format': 'Web'}]}]}
         if 'books(where: {title' in query:
             titles = variables['titles']
+            if len(titles) > self.timesOutPast or self.slowTitles & set(titles):
+                raise hardcover.HardcoverError('Hardcover answered 408: Request timeout.', 408)
             return {'books': [{'id': b['id'], 'slug': b['slug'], 'title': b['title'],
                                'contributions': [{'author': {'name': name}} for name in b['authors']]}
                               for b in self.books if b['title'] in titles]}

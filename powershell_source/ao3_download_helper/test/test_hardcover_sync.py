@@ -303,6 +303,43 @@ def test_only_indexed_works_are_synced_recs_alone_when_asked_or_just_the_ticked_
     assert [w['id'] for w in works_to_sync(works, opts(workIds=['2', '3']))] == ['2']
 
 
+def test_titles_are_looked_up_a_few_at_a_time_and_a_lookup_hardcover_times_out_on_is_split_in_half():
+    fake = FakeHardcover()
+    fake.books = [book(n) for n in range(1, 31)]
+    fake.timesOutPast = 3
+    lines: list = []
+    result = sync(fake, MemoryStore(), lines).run([work(str(n)) for n in range(1, 31)])
+    asked = [r['variables']['titles'] for r in fake.requests if 'books(where: {title' in r['query']]
+    assert max(len(titles) for titles in asked) == hardcover.TITLE_CHUNK
+    # every title was asked for at last in a lookup small enough to answer
+    answered = {t for titles in asked if len(titles) <= 3 for t in titles}
+    assert answered == {f'Fic {n}' for n in range(1, 31)}
+    assert '30 of 30 found on Hardcover.' in lines
+    assert result['booksMade'] == 0
+    assert result['failures'] == []
+
+
+def test_a_fic_hardcover_times_out_on_even_alone_is_not_made_a_second_book_and_is_listed_to_sync_again():
+    fake = FakeHardcover()
+    fake.books = [book(1), book(2)]
+    fake.slowTitles = {'Fic 2', 'Fic 3'}
+    lines: list = []
+    store = MemoryStore()
+    result = sync(fake, store, lines).run([work('1'), work('2'), work('3')])
+    assert fake.inserted('insert_book') == 0
+    assert [f['id'] for f in result['failures']] == ['2', '3']
+    assert all('timed out' in f['error'] for f in result['failures'])
+    assert 'Hardcover timed out looking for "Fic 3" - it is left for the next sync.' in lines
+    assert '1' in file_in(store)['works']
+    assert '2' not in file_in(store)['works'] and '3' not in file_in(store)['works']
+
+    # once Hardcover answers, the next sync finds the one there and makes the one that is not
+    fake.slowTitles = set()
+    again = sync(fake, store).run([work('1'), work('2'), work('3')])
+    assert again['failures'] == []
+    assert fake.inserted('insert_book') == 1
+
+
 def test_a_book_already_on_hardcover_with_no_description_gets_the_fics_once_without_counting_toward_the_50_a_day():
     fake = FakeHardcover()
     fake.books = [book(1, description=''), book(2, description='Written by a librarian.')]
