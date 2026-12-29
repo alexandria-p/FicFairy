@@ -196,6 +196,16 @@ describe('Hardcover sign-in', () => {
       expect(session.inOtherTab()).toBe(false);
     });
 
+    it('never hands the code to the pretend helper of guest mode, and says why', async () => {
+      browser.tabsBlocked = false;
+      let asked = false;
+      jobs.hardcoverSignIn = async () => ((asked = true), { sealed: 'x', account: READER });
+      TestBed.inject(HelperConnection).guest.set(true);
+      await comeBack({ code: 'c1', iss: 'https://api.hardcover.app' });
+      expect(asked).toBe(false);
+      expect(browser.told[0].error).toContain('guest mode');
+    });
+
     it('goes to Hardcover in this tab where a new one is blocked, and closes nothing on the way back', async () => {
       jobs.hardcoverSignIn = async () => ({ sealed: 'SEALED-1', account: READER });
       await comeBack({ code: 'c1', iss: 'https://api.hardcover.app' });

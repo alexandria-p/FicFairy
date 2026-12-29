@@ -621,7 +621,7 @@ export class App {
       });
     });
     // a passcode saved in this browser is checked with the helper before guest mode ends
-    void this.guest.checkSaved();
+    const guestChecked = this.guest.checkSaved().catch(() => undefined);
     // into or out of guest mode (a preview from the DEBUG tab, or a guest logging in): what the
     // other helper said is forgotten and this one asked. the library is read again by the effect
     // below, since dummy data goes with guest mode
@@ -644,8 +644,10 @@ export class App {
     });
     // finishes a sign-in if this load is the way back from Hardcover - and opens its window
     // again, where the sign-in was started from
+    // only once the saved passcode is checked: until then every request goes to the guest
+    // stand-in, which has no sign-in to finish (it answered 'not found')
     const fromHardcover = isHardcoverReturn(location.href);
-    void this.hardcover.restore().then(() => {
+    void guestChecked.then(() => this.hardcover.restore()).then(() => {
       if (fromHardcover && this.hardcoverOffered()) this.hardcoverFor.set(null);
     });
     // which works are synced, for the Works tab: the library's sync file for the account signed
