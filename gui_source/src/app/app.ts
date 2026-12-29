@@ -266,6 +266,11 @@ export class App {
 
   /** from the history: open the progress window onto a background run already going */
   protected viewProgress(run: ActiveRun): void {
+    // a Hardcover sync is followed in its own window - the run window knows nothing of its progress
+    if ((run.action as string) === 'hardcover') {
+      this.hardcoverFor.set(null);
+      return;
+    }
     this.attachTo.set(run);
     this.dialogAction.set(run.action);
   }
@@ -532,6 +537,17 @@ export class App {
         if (this.activeRun() || this.dialogAction()) return;
         this.skinWorks.set(works);
         this.openRun('custom');
+      });
+    });
+    // a work number clicked in History: the Works tab, its listing filtered to it (the listing
+    // takes the ask once it is drawn)
+    effect(() => {
+      const works = this.jobs.showWorksAsked();
+      if (!works?.length) return;
+      untracked(() => {
+        this.view.set('bookmarks');
+        this.visit.note(`Works tab opened on work ${works.join(', ')}, from History`);
+        window.scrollTo?.({ top: 0 });
       });
     });
     // 'look up its index' on a file no index entry matches: Resolve issues, as the reminder opens it

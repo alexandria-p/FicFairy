@@ -129,6 +129,18 @@
     }
 
     <label class="filter-field">
+      <span>Work number</span>
+      <input
+        type="search"
+        name="idQuery"
+        inputmode="numeric"
+        placeholder="e.g. 12345, 67890"
+        [value]="idQuery()"
+        (input)="idQuery.set($any($event.target).value)"
+      />
+    </label>
+
+    <label class="filter-field">
       <span>Title contains</span>
       <input
         type="search"

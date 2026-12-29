@@ -467,5 +467,23 @@ describe('the Sync with Hardcover window', () => {
       const review = w.el.querySelector('.review')!;
       expect(choice.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
+
+    it('follows a sync going on the helper that another tab or device started, showing its progress', async () => {
+      const jobs = TestBed.inject(Jobs);
+      let followed = '';
+      let events: ((event: JobEvent) => void) | null = null;
+      jobs.stream = (id, onEvent) => {
+        followed = id;
+        events = onEvent;
+        return () => undefined;
+      };
+      jobs.activeRuns.set([{ id: 'job-9', action: 'hardcover' as never, actionName: 'Sync with Hardcover', background: true, started: '', paused: false, step: '' }]);
+      const w = await open();
+      expect(followed).toBe('job-9');
+      events!({ type: 'hardcoverProgress', done: 20, total: 1729, label: 'Looking for fics on Hardcover' });
+      w.fixture.detectChanges();
+      expect(w.el.textContent).toContain('Looking for fics on Hardcover (20 of 1729)');
+      jobs.activeRuns.set([]);
+    });
   });
 });

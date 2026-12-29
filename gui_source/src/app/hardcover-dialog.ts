@@ -109,6 +109,9 @@ export class HardcoverDialog {
       o.onlyNew
         ? 'Fics already on your Hardcover profile are skipped and left as they are.'
         : 'Fics already on your Hardcover profile are updated.',
+      ...(o.recheckBooks
+        ? ["Every fic's book already on Hardcover is checked again for a missing description, the Fan Fiction category and its series."]
+        : []),
       o.create
         ? `Fics not on Hardcover are added to its database (at most ${this.dailyLimit} a day), ${this.orderWords()}.`
         : "Fics not on Hardcover are left out - none are added to Hardcover's database.",
@@ -223,11 +226,14 @@ export class HardcoverDialog {
   constructor() {
     // a sync already going on the helper - one left in the background - is followed again,
     // its account replayed from the start
+    // (any sync the helper lists, not only one this browser lent its sign-in to: History's View
+    // progress opens this window for it)
     const lent = this.session.lentTo();
-    const going = lent && this.jobs.activeRuns().some((run) => run.id === lent);
+    const runs = this.jobs.activeRuns();
+    const going = runs.find((run) => run.id === lent) ?? runs.find((run) => (run.action as string) === 'hardcover');
     if (going) {
       this.backgroundRun.set(true);
-      this.follow(lent, null);
+      this.follow(going.id, null);
       return;
     }
     // a sync over since: its sign-in comes back first

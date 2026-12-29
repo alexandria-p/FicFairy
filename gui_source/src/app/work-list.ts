@@ -5,7 +5,7 @@ import { DummyData } from './dummy-data';
 import { WorkSync, bookUrl, lastSynced } from './hardcover-sync';
 import { VisitLog } from './visit-log';
 import { LOOSE_PREFIX } from './unindexed-works';
-import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
 import { WorkLink } from './work-link';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { Library, LocalCopy, OPENABLE_FORMATS, OpenableFormat, WorkSkinSource, copyName, hiddenKey, viewableInBrowser } from './library';
@@ -94,6 +94,8 @@ export class WorkList {
   readonly loading = input(false);
   /** whether works can be ticked and put in a custom collection */
   readonly selectable = input(false);
+  /** the Works tab's own listing: it takes a work number clicked in History as its filter */
+  readonly showsAsked = input(false);
   /** the collection being shown, when it is one: a custom one can have works taken out */
   readonly collection = input<Collection | null>(null);
 
@@ -106,6 +108,9 @@ export class WorkList {
   // panel shows everything - the filters are for finding something, not for hiding things
   // by default.
   protected readonly titleQuery = signal('');
+  /** work numbers, any separators between them - only those works are shown; '' for any */
+  protected readonly idQuery = signal('');
+  private readonly idsWanted = computed(() => new Set(this.idQuery().match(/\d+/g) ?? []));
   protected readonly authorQuery = signal('');
   protected readonly updatedFrom = signal('');
   protected readonly updatedTo = signal('');
@@ -173,6 +178,7 @@ export class WorkList {
     () =>
       !!(
         this.titleQuery().trim() ||
+        this.idsWanted().size ||
         this.authorQuery().trim() ||
         this.updatedFrom() ||
         this.updatedTo() ||
@@ -210,6 +216,7 @@ export class WorkList {
    */
   protected readonly filtered = computed(() => {
     const title = this.titleQuery().trim().toLowerCase();
+    const ids = this.idsWanted();
     const author = this.authorQuery().trim().toLowerCase();
     const updatedFrom = this.updatedFrom();
     const updatedTo = this.updatedTo();
@@ -232,6 +239,8 @@ export class WorkList {
 
     return this.visibleWorks().filter((work) => {
       if (missingIndex && !work.unindexed && !work.placeholder) return false;
+      // a work's number - a series or an external work is numbered apart, and never one of these
+      if (ids.size && (!isWorkEntry(work) || !ids.has(String(work.id)))) return false;
       if (type && bookmarkTypeOf(work) !== type) return false;
       if (origin && originOf(work) !== origin) return false;
       if (format) {
@@ -469,6 +478,19 @@ export class WorkList {
   // region marking entries as bookmarks by hand
 
   private readonly jobs = inject(Jobs);
+  /** a work number clicked in History: every other filter cleared, this listing narrowed to it */
+  private readonly takeShowAsked = effect(() => {
+    const works = this.jobs.showWorksAsked();
+    if (!works?.length || !this.showsAsked()) return;
+    untracked(() => {
+      this.jobs.showWorksAsked.set(null);
+      this.clearFilters();
+      // a hidden work is still shown - dimmed, with Unhide - rather than leave the listing empty
+      if (this.works().some((w) => works.includes(String(w.id)) && isWorkEntry(w) && this.isHidden(w))) this.showHidden.set(true);
+      this.idQuery.set(works.join(', '));
+      this.filtersOpen.set(true);
+    });
+  });
   /** a guest's library is the made-up one: nothing of theirs is uploaded to it */
   private readonly guest = inject(HelperConnection).guest;
 
@@ -1129,6 +1151,7 @@ export class WorkList {
 
   protected clearFilters(): void {
     this.titleQuery.set('');
+    this.idQuery.set('');
     this.authorQuery.set('');
     this.updatedFrom.set('');
     this.updatedTo.set('');

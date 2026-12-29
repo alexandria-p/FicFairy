@@ -2,6 +2,7 @@ import { MemoryStore } from './memory-store';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { WorkList } from './work-list';
+import { Jobs } from './jobs';
 import { Library } from './library';
 import { Bookmark } from './bookmarks';
 import { HardcoverState } from './hardcover-state';
@@ -113,6 +114,26 @@ describe('WorkList filtering', () => {
     await type('titleQuery', 'dating');
 
     expect(shownTitles()).toEqual(['The Dating Game']);
+  });
+
+  it('narrows to the work numbers typed, whatever separates them', async () => {
+    await listing(LIBRARY);
+
+    await type('idQuery', '3, 1');
+
+    expect(shownTitles().sort()).toEqual(['The Dating Game', 'The Trees Are Burning']);
+  });
+
+  it('takes a work number clicked in History, clearing every other filter', async () => {
+    await listing(LIBRARY);
+    fixture.componentRef.setInput('showsAsked', true);
+    await type('titleQuery', 'dating');
+    TestBed.inject(Jobs).showWorksAsked.set(['2']);
+    await fixture.whenStable();
+
+    expect(shownTitles()).toEqual(['Catch and Release']);
+    expect(element.querySelector<HTMLInputElement>('input[name="idQuery"]')!.value).toBe('2');
+    expect(TestBed.inject(Jobs).showWorksAsked()).toBeNull();
   });
 
   it('matches part of an author name, including a second author', async () => {

@@ -2,11 +2,13 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Library } from './library';
 import { WorkLink } from './work-link';
+import { Jobs } from './jobs';
 
 @Component({
   imports: [WorkLink],
   template: `
     <a id="held" href="https://archiveofourown.org/works/111" [appWorkLink]="'111'" target="_blank">111</a>
+    <a id="to-works" href="https://archiveofourown.org/works/111" [appWorkLink]="'111'" [toWorks]="true" target="_blank">111</a>
     <a id="not-held" href="https://archiveofourown.org/works/222" [appWorkLink]="'222'" target="_blank">222</a>
   `,
 })
@@ -57,5 +59,13 @@ describe('WorkLink', () => {
     const held = (fixture.nativeElement as HTMLElement).querySelector('#held')!;
     expect(held.classList).toContain('local');
     expect(held.getAttribute('title')).toBe('Open your downloaded copy');
+  });
+
+  it("from History's lists, shows the work on the Works tab instead of opening a tab", () => {
+    const event = click('to-works');
+    expect(event.defaultPrevented).toBe(true);
+    expect(opened).not.toHaveBeenCalled();
+    expect(TestBed.inject(Jobs).showWorksAsked()).toEqual(['111']);
+    TestBed.inject(Jobs).showWorksAsked.set(null);
   });
 });

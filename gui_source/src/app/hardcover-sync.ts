@@ -45,6 +45,11 @@ export interface SyncOptions {
    */
   onlyNew: boolean;
   /**
+   * every fic's book on Hardcover checked again for a description, the Fan Fiction category and its
+   * series, even one checked on an earlier sync - for this sync only, never saved: off to begin with
+   */
+  recheckBooks: boolean;
+  /**
    * no new tags on the book of a fic already on the profile before this sync - its tags left as
    * they were. Off to begin with
    */
@@ -133,6 +138,7 @@ export interface SyncOptions {
 export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   scope: 'all',
   onlyNew: false,
+  recheckBooks: false,
   keepBookTags: false,
   keepJournalTags: false,
   journalRecTag: true,
@@ -405,9 +411,11 @@ export function savedSyncOptions(): SyncOptions {
 }
 
 export function saveSyncOptions(options: SyncOptions): void {
-  const { workIds: _ticked, skipFandoms: _worked, ...kept } = options;
+  // checking every book again is asked for one sync at a time
+  const { workIds: _ticked, skipFandoms: _worked, recheckBooks: _once, ...kept } = options;
   void _ticked;
   void _worked;
+  void _once;
   safeSet(HARDCOVER_OPTIONS_KEY, JSON.stringify(kept));
 }
 
@@ -421,9 +429,10 @@ export function fandomsLeftOut(works: Bookmark[], listFandoms: string[]): string
 /** whether two sets of options would start a sync the same way - the ticked works and the fandoms left out aside */
 export function sameSyncOptions(a: SyncOptions, b: SyncOptions): boolean {
   const kept = (o: SyncOptions) => {
-    const { workIds: _w, skipFandoms: _s, ...rest } = o;
+    const { workIds: _w, skipFandoms: _s, recheckBooks: _r, ...rest } = o;
     void _w;
     void _s;
+    void _r;
     return JSON.stringify(Object.keys(rest).sort().map((k) => [k, rest[k as keyof typeof rest]]));
   };
   return kept(a) === kept(b);
