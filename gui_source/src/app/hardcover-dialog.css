@@ -385,3 +385,18 @@ hr.privacy-divider {
   gap: 8px;
   align-items: center;
 }
+
+/* the one choice in the Advanced section, above its account of the sync */
+.how-it-works label.recheck-books {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 12px 0 4px;
+}
+
+.how-it-works label.recheck-books .hint {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  line-height: 1.4;
+}

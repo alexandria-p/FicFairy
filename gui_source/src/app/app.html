@@ -568,6 +568,7 @@
       [loading]="firstRead()"
       [note]="listingNote() || 'List not yet loaded'"
       [selectable]="true"
+      [showsAsked]="true"
     >
       @if (listedAt()) {<span noteAction><ng-container [ngTemplateOutlet]="refreshIcon" /></span>}
       <div listingProgress>

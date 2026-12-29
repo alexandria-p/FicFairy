@@ -364,6 +364,32 @@ def test_a_book_already_on_hardcover_with_no_description_gets_the_fics_once_with
     assert len([q for q in fake.mutations if 'update_book(' in q]) == 1
 
 
+def test_checking_every_book_again_fills_in_a_book_checked_before_even_for_a_fic_unchanged_since():
+    fake = FakeHardcover()
+    fake.books = [book(1, description='Already described.'), book(2, description='Written by a librarian.')]
+    store = MemoryStore()
+    sync(fake, store).run([work('1'), work('2')])
+    assert file_in(store)['works']['1']['described'] is True
+    # emptied and moved out of Fan Fiction on Hardcover since, the fics unchanged
+    fake.books[0]['description'] = ''
+    fake.books[0]['category'] = 1
+
+    asked = len(fake.requests)
+    sync(fake, store).run([work('1'), work('2')])
+    assert not any('description' in r['query'] for r in fake.requests[asked:])
+
+    lines: list = []
+    result = sync(fake, store, lines, recheckBooks=True).run([work('1'), work('2')])
+    assert result['unchanged'] == 2
+    edits = [q for q in sent_fields(fake) if q.startswith('update_book(')]
+    assert len(edits) == 1
+    assert 'update_book(id: 1,' in edits[0]
+    assert 'A summary.' in edits[0]
+    assert 'book_category_id: 5' in edits[0]
+    assert result['describedIds'] == ['1']
+    assert result['filedIds'] == ['1']
+
+
 def test_a_book_already_on_hardcover_by_the_fics_author_is_filed_as_fan_fiction_and_one_by_someone_else_left_alone():
     fake = FakeHardcover()
     fake.books = [book(1, description='', category=1), book(2, description='', category=1)]

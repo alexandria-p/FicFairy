@@ -327,6 +327,9 @@ CREATE_ORDERS = ('recs-rated-newest', 'newest', 'oldest')
 DEFAULT_SYNC_OPTIONS: dict = {
     'scope': 'all',
     'onlyNew': False,
+    # every fic's book on Hardcover checked again for a description, the category and its series,
+    # even one checked before - for books synced before those were filled in, or emptied since
+    'recheckBooks': False,
     'keepBookTags': False,
     'keepJournalTags': False,
     'journalRecTag': True,
@@ -1084,7 +1087,9 @@ class HardcoverSync:
             done += len(group)
             self.report.progress(done, len(unknown), 'Looking for fics on Hardcover')
         found = sum(1 for w in unknown if w['id'] in books)
-        self.report.line(f'{found} of {len(unknown)} found on Hardcover.')
+        # a count of what was found, not a counter - read as "0 of 1729" it looked stuck
+        if found: self.report.line(f'{found} of {len(unknown)} found on Hardcover.')
+        else: self.report.line(f"None of the {len(unknown)} {'fic is' if len(unknown) == 1 else 'fics are'} on Hardcover yet.")
         return books
 
     def _books_titled(self, titles: list) -> tuple[list, set]:
@@ -1332,7 +1337,9 @@ class HardcoverSync:
             known = self.file['works'].get(w['id'])
             # a fic changed since its last sync is looked at again: it may have joined a series
             return bool(known) and js_truthy(known.get('book_id')) and w['id'] not in self.made_now \
-                and (not js_truthy(known.get('described')) or w['id'] in changed)
+                and (not js_truthy(known.get('described')) or w['id'] in changed or recheck)
+
+        recheck = js_truthy(self.options.get('recheckBooks'))
 
         targets = [w for w in works if target(w)]
         if not targets: return

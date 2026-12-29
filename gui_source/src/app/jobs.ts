@@ -825,6 +825,11 @@ export class Jobs {
    */
   readonly lookUpAsked = signal<string[] | null>(null);
   /**
+   * Works asked to be shown on the Works tab, by work number - a work number clicked in History.
+   * `App` moves to the Works tab and its listing takes it as its *Work number* filter.
+   */
+  readonly showWorksAsked = signal<string[] | null>(null);
+  /**
    * Works' skins asked to be fetched from a listing, by work number - an entry's ⋯ menu or the
    * selection bar's *Download work skin*. `App` takes it and opens a custom run set
    * to fetch work skins only, for those works.

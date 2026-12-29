@@ -158,6 +158,14 @@
           @if (page() === pages) {
           <details class="how-it-works">
             <summary>Advanced - tell me more about how this sync works</summary>
+            <label class="recheck-books">
+              <input type="checkbox" name="recheckBooks" [checked]="options().recheckBooks"
+                (change)="set('recheckBooks', $any($event.target).checked)" />
+              <span>Check every book on Hardcover again
+                <span class="hint">Each fic's book is normally checked once for a missing description, the Fan Fiction category and
+                  its series. Tick this to check every book again - for books synced before those were filled in, or changed on
+                  Hardcover since. About one extra request per 50 fics. For this sync only.</span></span>
+            </label>
             <h3>The order fics are synced in</h3>
             <ol>
               <li>Every fic is looked for on Hardcover first, by its title and author.</li>

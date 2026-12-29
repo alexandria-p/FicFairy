@@ -9,6 +9,7 @@ must give back exactly what it gave: payloads, field prints, fingerprints, query
 progress, results, every request sent, and the sync file's text byte for byte.
 """
 
+import re
 import json
 import os
 
@@ -105,6 +106,15 @@ def test_text_is_read_as_the_page_read_it(index):
     assert H._error_words(text) == want['words']
 
 
+def said_now(line: str) -> str:
+    """The page's "0 of N found on Hardcover." - worded apart since, as it read like a counter stuck at 0."""
+
+    m = re.fullmatch(r'0 of (\d+) found on Hardcover\.', line)
+    if not m: return line
+    n = int(m.group(1))
+    return f"None of the {n} {'fic is' if n == 1 else 'fics are'} on Hardcover yet."
+
+
 @pytest.mark.parametrize('index', range(len(SPEC['scenarios'])))
 def test_a_whole_sync_asks_says_and_writes_exactly_what_the_page_did(index, monkeypatch):
     # the page looked up 50 titles a request; the helper asks fewer, since 50 ran past Hardcover's
@@ -122,7 +132,7 @@ def test_a_whole_sync_asks_says_and_writes_exactly_what_the_page_did(index, monk
             .run([work(work_id, **extra) for work_id, extra in step['works']])
         assert [r['query'] for r in fake.requests] == [r['query'] for r in want['requests']]
         assert same(fake.requests, want['requests'])
-        assert report.lines == want['lines']
+        assert report.lines == [said_now(line) for line in want['lines']]
         assert same(report.steps, want['steps'])
         assert same(result, want['result'])
         assert store.files.get(H.sync_file_path(ACCOUNT['id'])) == want['file']
