@@ -183,8 +183,17 @@ class Report:
         self.steps.append([done, total, label])
 
 
+# The defaults these tests and the parity fixture were written against - the sync's defaults
+# before the owner chose new ones (2026-12-29). Each test says what it changes from them, so a
+# change of default never changes what a test means; `test_the_defaults_are_the_owners` holds the
+# real ones.
+WRITTEN_AGAINST = {**hardcover.DEFAULT_SYNC_OPTIONS, 'bookRecTag': False, 'useRecList': True, 'journalAo3Tags': True,
+                   'bookmarkTags': False, 'bookAo3Tags': False, 'bookRelationships': False, 'bookAdditional': False,
+                   'bookRating': False, 'bookBookmarkTags': False}
+
+
 def options(**chosen) -> dict:
-    return {**hardcover.read_options(None), **chosen}
+    return {**hardcover.read_options(WRITTEN_AGAINST), **chosen}
 
 
 def sync(fake: FakeHardcover, store: MemoryStore, lines: list | None = None, steps: list | None = None, **chosen) -> hardcover.HardcoverSync:

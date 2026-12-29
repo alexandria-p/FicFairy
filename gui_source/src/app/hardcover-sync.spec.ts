@@ -5,6 +5,7 @@ import {
   DEFAULT_SYNC_OPTIONS,
   bookUrl,
   fandomsAmong,
+  fandomsLeftOut,
   isSyncFile,
   readSyncFile,
   syncFilePath,
@@ -88,5 +89,16 @@ describe('Hardcover sync, as the page sees it', () => {
 
   it('reads tags typed comma separated, each once', () => {
     expect(typedTags(' fluff, Fluff ,, angst')).toEqual(['fluff', 'angst']);
+  });
+});
+
+describe('the fandoms a sync makes lists for', () => {
+  it('sends the helper every fandom in the sync not ticked, whatever its case', () => {
+    const works = [
+      { id: '1', fandoms: ['Good Omens', 'Discworld'] },
+      { id: '2', fandoms: ['Hamlet'] },
+    ] as Bookmark[];
+    expect(fandomsLeftOut(works, [])).toEqual(['Discworld', 'Good Omens', 'Hamlet']);
+    expect(fandomsLeftOut(works, ['good omens', 'Elsewhere'])).toEqual(['Discworld', 'Hamlet']);
   });
 });

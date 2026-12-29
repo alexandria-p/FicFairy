@@ -1,4 +1,6 @@
 import { HardcoverSession } from './hardcover';
+import { HardcoverOptions } from './hardcover-options';
+import { DEFAULT_SYNC_OPTIONS, SyncOptions, saveSyncOptions, savedSyncOptions, sameSyncOptions } from './hardcover-sync';
 import { Component, OnDestroy, computed, inject, output, signal } from '@angular/core';
 import { NamePatternEditor } from './name-pattern';
 import { ReadingSkinsSettings } from './reading-skins-settings';
@@ -85,7 +87,7 @@ interface IniFile {
 
 /** one value Reset to defaults would change, as its window lists it */
 export interface ResetChange {
-  group: 'Appearance' | 'Prompts' | 'Deciding whether to replace or keep a file during a run' | 'Download formats' | 'AO3 time zone' | 'Questions' | 'How long a question waits' | 'Visit log' | 'Run logs' | 'settings.ini';
+  group: 'Appearance' | 'Sync with Hardcover' | 'Prompts' | 'Deciding whether to replace or keep a file during a run' | 'Download formats' | 'AO3 time zone' | 'Questions' | 'How long a question waits' | 'Visit log' | 'Run logs' | 'settings.ini';
   name: string;
   current: string;
   default: string;
@@ -156,7 +158,7 @@ const RETRY_REREAD_SETTING = 'RetryRereadAnswer';
 
 @Component({
   selector: 'app-user-settings',
-  imports: [NamePatternEditor, ReadingSkinsSettings],
+  imports: [NamePatternEditor, ReadingSkinsSettings, HardcoverOptions],
   templateUrl: './user-settings.html',
   styleUrl: './user-settings.css',
   host: { '(document:keydown.escape)': 'escape()' },
@@ -652,8 +654,31 @@ export class UserSettings implements OnDestroy {
    * window shows exactly what pressing it does. Worked out from what is on screen, which
    * is what has been saved: every change here is saved as it is made.
    */
+  /** Sync with Hardcover's options, as the next sync will start - offered with the sync, never to a guest */
+  protected readonly hardcoverOffered = computed(() => this.hardcover.configured() && !this.guest());
+  protected readonly hardcoverOptions = signal<SyncOptions>(savedSyncOptions());
+  protected readonly hardcoverChanged = computed(() => !sameSyncOptions(this.hardcoverOptions(), DEFAULT_SYNC_OPTIONS));
+
+  protected changeHardcover(changed: Partial<SyncOptions>): void {
+    if (this.guestRefused()) return;
+    this.hardcoverOptions.update((o) => ({ ...o, ...changed }));
+    saveSyncOptions(this.hardcoverOptions());
+    this.say('Sync with Hardcover option saved.');
+  }
+
+  protected resetHardcover(): void {
+    if (this.guestRefused()) return;
+    this.hardcoverOptions.set({ ...DEFAULT_SYNC_OPTIONS });
+    saveSyncOptions(this.hardcoverOptions());
+    this.say("Sync with Hardcover is back to FicFairy's defaults.");
+  }
+
   protected readonly resetChanges = computed<ResetChange[]>(() => {
     const changes: ResetChange[] = [];
+    if (this.hardcoverOffered() && this.hardcoverChanged()) {
+      changes.push({ group: 'Sync with Hardcover', name: 'Sync with Hardcover options', current: 'Changed', default: "FicFairy's defaults",
+                     reset: () => this.resetHardcover() });
+    }
     if (this.appearance.palette() !== DEFAULT_PALETTE) {
       changes.push({ group: 'Appearance', name: 'Palette', current: paletteById(this.appearance.palette()).name,
                      default: paletteById(DEFAULT_PALETTE).name, reset: () => this.appearance.setPalette(DEFAULT_PALETTE) });

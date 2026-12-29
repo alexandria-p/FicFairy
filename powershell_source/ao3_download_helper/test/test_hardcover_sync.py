@@ -15,9 +15,9 @@ from source_code.hardcover import (
     DEFAULT_FILING, DEFAULT_SYNC_OPTIONS, EVERY_FIC_TAG, FAN_FICTION, creation_order, description_for, fic_tags_of,
     filing_from, gql, is_spoiler, is_sync_file, payload_for, rating_from_tags, same_book, sync_file_path, works_to_sync,
 )
-from test.hardcover_stand_in import ACCOUNT, FakeHardcover, MemoryStore, book, file_in, sent_fields, sync, work
+from test.hardcover_stand_in import WRITTEN_AGAINST, ACCOUNT, FakeHardcover, MemoryStore, book, file_in, sent_fields, sync, work
 
-D = DEFAULT_SYNC_OPTIONS
+D = WRITTEN_AGAINST
 
 
 def opts(**chosen) -> dict:
@@ -912,3 +912,20 @@ def test_a_damaged_sync_file_starts_afresh_and_keeps_only_entries_with_a_book():
     assert read['last'] == {'at': 'x'}
 
 # endregion
+
+
+def test_the_defaults_are_the_owners():
+    """What a sync starts with when nothing was chosen (the owner's, 2026-12-29) - the page's must match."""
+
+    d = DEFAULT_SYNC_OPTIONS
+    # library entries: Read, only you, rated, the fic's relationships, freeforms and rating and
+    # category, bookmark tags, the rec tag and the archive warnings - characters and custom tags not
+    assert (d['status'], d['entryPrivacy'], d['rate']) == (hardcover.STATUS_READ, 3, True)
+    assert (d['bookAo3Tags'], d['bookRelationships'], d['bookAdditional'], d['bookRating']) == (True, True, True, True)
+    assert (d['bookCharacters'], d['bookFandoms'], d['useBookTags'], d['keepBookTags']) == (False, False, False, False)
+    assert (d['bookBookmarkTags'], d['bookRecTag'], d['bookWarnings']) == (True, True, True)
+    # journal entries: made, with the comment and bookmark tags and the rec tag, only you
+    assert (d['journal'], d['journalComment'], d['journalPrivacy'], d['bookmarkTags'], d['journalRecTag']) == (True, True, 3, True, True)
+    assert (d['journalAo3Tags'], d['useEntryTag'], d['keepJournalTags']) == (False, False, False)
+    # lists: synced fics on one, recs and fandoms not, new ones seen by you alone
+    assert (d['useMainList'], d['useRecList'], d['fandomLists'], d['listPrivacy']) == (True, False, False, 3)

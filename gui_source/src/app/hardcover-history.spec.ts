@@ -30,7 +30,9 @@ describe('a Hardcover sync in History', () => {
   });
 
   it('says what the sync was told to do', () => {
-    expect(syncSettings({ ...DEFAULT_SYNC_OPTIONS, workCount: 3, journalPrivacy: 2 })).toEqual([
+    // the defaults this was written against, before the owner chose new ones - the words are what is tested
+    const before = { bookmarkTags: false, bookAo3Tags: false, bookBookmarkTags: false, bookRecTag: false, useRecList: true };
+    expect(syncSettings({ ...DEFAULT_SYNC_OPTIONS, ...before, workCount: 3, journalPrivacy: 2 })).toEqual([
       '3 ticked fics',
       'rated from bookmark tags',
       'journal entries with the comment',

@@ -11,6 +11,7 @@
 
 import { Bookmark, isWorkEntry } from './bookmarks';
 import { HARDCOVER_SITE, HardcoverAccount } from './hardcover';
+import { safeGet, safeSet } from './storage';
 
 export const SYNC_FOLDER = 'hardcover';
 export const DAILY_NEW_BOOKS = 50;
@@ -67,10 +68,15 @@ export interface SyncOptions {
   recList: string;
   fandomLists: boolean;
   /**
-   * the fandoms unticked under "Make a list for each fandom", by name - kept in this browser, so a
-   * fandom left out once stays out next time, and one not seen before starts ticked
+   * the fandoms left out of "Make a list for each fandom", by name - what the helper is sent. The
+   * page works it out at the start of a sync from `listFandoms`: every fandom in the sync not ticked
    */
   skipFandoms: string[];
+  /**
+   * the fandoms ticked for a list of their own, by name - kept in this browser. Every fandom starts
+   * unticked (at the owner's request), and one ticked once stays ticked next time
+   */
+  listFandoms: string[];
   /**
    * whether each fic gets a reading journal entry - the bookmark comment as its text, tagged with
    * its fandoms and rec - or is only marked Read, the comment then in the entry's private notes
@@ -130,19 +136,20 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   keepBookTags: false,
   keepJournalTags: false,
   journalRecTag: true,
-  bookRecTag: false,
+  bookRecTag: true,
   journalRecName: 'rec',
   bookRecName: 'rec',
   workIds: null,
   useMainList: true,
   mainList: 'Fanfiction',
-  useRecList: true,
+  useRecList: false,
   recList: 'Fanfiction recs',
   fandomLists: false,
   skipFandoms: [],
+  listFandoms: [],
   journal: true,
   journalComment: true,
-  journalAo3Tags: true,
+  journalAo3Tags: false,
   journalFandoms: true,
   journalRelationships: false,
   journalCharacters: false,
@@ -152,15 +159,15 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   entryTag: '',
   rate: true,
   status: STATUS_READ,
-  bookmarkTags: false,
-  bookAo3Tags: false,
+  bookmarkTags: true,
+  bookAo3Tags: true,
   bookFandoms: false,
-  bookRelationships: false,
+  bookRelationships: true,
   bookCharacters: false,
-  bookAdditional: false,
-  bookRating: false,
+  bookAdditional: true,
+  bookRating: true,
   bookWarnings: true,
-  bookBookmarkTags: false,
+  bookBookmarkTags: true,
   useBookTags: false,
   bookCustomTags: '',
   create: true,
@@ -360,3 +367,64 @@ export function sameListName(a: string, b: string): boolean {
 
 /** two names alike once case, width and spacing are set aside */
 const norm = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** where this browser keeps the sync's options - the window's last choices, which User settings edits too */
+export const HARDCOVER_OPTIONS_KEY = 'ao3.hardcoverOptions';
+
+/** the options this browser keeps, over the defaults - the ticked works are never kept */
+export function savedSyncOptions(): SyncOptions {
+  try {
+    const saved = JSON.parse(safeGet(HARDCOVER_OPTIONS_KEY) || '{}') as Partial<SyncOptions>;
+    // saved before each list had a tick of its own: an empty name was the list unticked, any other ticked
+    if (saved.useMainList === undefined && typeof saved.mainList === 'string')
+      Object.assign(saved, saved.mainList ? { useMainList: true } : { useMainList: false, mainList: DEFAULT_SYNC_OPTIONS.mainList });
+    if (saved.useRecList === undefined && typeof saved.recList === 'string')
+      Object.assign(saved, saved.recList ? { useRecList: true } : { useRecList: false, recList: DEFAULT_SYNC_OPTIONS.recList });
+    // saved with one box for both: "add new tags to fics already there" unticked keeps both as they were
+    const old = saved as Partial<SyncOptions> & { tagExisting?: boolean };
+    if (old.tagExisting === false && old.keepBookTags === undefined && old.keepJournalTags === undefined)
+      Object.assign(saved, { keepBookTags: true, keepJournalTags: true });
+    delete old.tagExisting;
+    // saved with one box for all of a fic's AO3 tags: ticked meant fandoms, relationships, characters and additional tags
+    const older = saved as Partial<SyncOptions> & { ficTags?: boolean; journalFicTags?: boolean };
+    if (older.ficTags && older.bookFandoms === undefined)
+      Object.assign(saved, { bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true, bookRating: saved.bookRating ?? false });
+    if (older.journalFicTags && older.journalRelationships === undefined)
+      Object.assign(saved, { journalFandoms: true, journalRelationships: true, journalCharacters: true, journalAdditional: true });
+    // saved before the kinds sat under one box of their own: a kind ticked means the box is too
+    if (saved.bookAo3Tags === undefined && (['bookFandoms', 'bookRelationships', 'bookCharacters', 'bookAdditional', 'bookRating'] as const).some((k) => saved[k]))
+      saved.bookAo3Tags = true;
+    delete older.ficTags;
+    delete older.journalFicTags;
+    // which fandoms were left out is worked out at each start now, from the ones ticked
+    const listFandoms = Array.isArray(saved.listFandoms) ? saved.listFandoms.filter((f) => typeof f === 'string') : [];
+    return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms: [], listFandoms, workIds: null };
+  } catch {
+    return { ...DEFAULT_SYNC_OPTIONS };
+  }
+}
+
+export function saveSyncOptions(options: SyncOptions): void {
+  const { workIds: _ticked, skipFandoms: _worked, ...kept } = options;
+  void _ticked;
+  void _worked;
+  safeSet(HARDCOVER_OPTIONS_KEY, JSON.stringify(kept));
+}
+
+/** the fandoms among these fics not ticked for a list of their own - what the helper is sent */
+export function fandomsLeftOut(works: Bookmark[], listFandoms: string[]): string[] {
+  return fandomsAmong(works)
+    .map((f) => f.name)
+    .filter((name) => !listFandoms.some((ticked) => sameListName(ticked, name)));
+}
+
+/** whether two sets of options would start a sync the same way - the ticked works and the fandoms left out aside */
+export function sameSyncOptions(a: SyncOptions, b: SyncOptions): boolean {
+  const kept = (o: SyncOptions) => {
+    const { workIds: _w, skipFandoms: _s, ...rest } = o;
+    void _w;
+    void _s;
+    return JSON.stringify(Object.keys(rest).sort().map((k) => [k, rest[k as keyof typeof rest]]));
+  };
+  return kept(a) === kept(b);
+}

@@ -15,7 +15,7 @@ import os
 import pytest
 
 from source_code import hardcover as H
-from test.hardcover_stand_in import ACCOUNT, FakeHardcover, MemoryStore, Report, now, work
+from test.hardcover_stand_in import WRITTEN_AGAINST, ACCOUNT, FakeHardcover, MemoryStore, Report, now, work
 
 with open(os.path.join(os.path.dirname(__file__), 'fixtures', 'hardcover', 'parity.json'), encoding='utf-8') as f:
     PARITY = json.load(f)
@@ -50,8 +50,8 @@ def test_json_is_written_as_javascript_writes_it_array_index_keys_first_and_noth
 
 def test_the_field_prints_of_a_fic_with_every_kind_of_tag_are_the_pages():
     case = SPEC['pure'][1]
-    payload = H.payload_for(work(case['id'], **case['work']), {**H.read_options(None), **case['options']})
-    prints = H.field_prints(payload, {**H.read_options(None), **case['options']})
+    payload = H.payload_for(work(case['id'], **case['work']), {**H.read_options(WRITTEN_AGAINST), **case['options']})
+    prints = H.field_prints(payload, {**H.read_options(WRITTEN_AGAINST), **case['options']})
     assert prints == {'rating': '310ca263', 'notes': '77074ba4', 'privacy': '370cabd5', 'journal': '1de39b22', 'lists': 'eb563262',
                       'ficTags': 'acc1d012', 'status': '310ca263', 'heldJournalTags': 'held'}
     assert H.fingerprint(prints) == 'ee6efac7'
@@ -65,7 +65,7 @@ def test_the_field_prints_of_a_fic_with_every_kind_of_tag_are_the_pages():
 def test_what_a_fic_sends_is_the_pages(index):
     case = SPEC['pure'][index]
     want = EXPECTED['pure'][index]
-    options = {**H.read_options(None), **case.get('options', {})}
+    options = {**H.read_options(WRITTEN_AGAINST), **case.get('options', {})}
     fic = work(case.get('id', '1'), **case.get('work', {}))
     payload = H.payload_for(fic, options)
     prints = H.field_prints(payload, options)
@@ -115,7 +115,7 @@ def test_a_whole_sync_asks_says_and_writes_exactly_what_the_page_did(index):
         for key, value in step.get('fake', {}).items(): setattr(fake, key, value)
         fake.requests = []
         report = Report()
-        result = H.HardcoverSync(fake, store, ACCOUNT, {**H.read_options(None), **step.get('options', {})}, report, now) \
+        result = H.HardcoverSync(fake, store, ACCOUNT, {**H.read_options(WRITTEN_AGAINST), **step.get('options', {})}, report, now) \
             .run([work(work_id, **extra) for work_id, extra in step['works']])
         assert [r['query'] for r in fake.requests] == [r['query'] for r in want['requests']]
         assert same(fake.requests, want['requests'])

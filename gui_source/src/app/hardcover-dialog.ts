@@ -18,6 +18,9 @@ import {
   bookKinds,
   journalKinds,
   worksToSync,
+  savedSyncOptions,
+  saveSyncOptions,
+  fandomsLeftOut,
 } from './hardcover-sync';
 import { DummyData } from './dummy-data';
 import { JobEvent, Jobs } from './jobs';
@@ -27,42 +30,11 @@ import { HelperConnection } from './helper-connection';
 import { savedRunLogLines, savedTrimOldRunLogs } from './run-logs';
 import { Library } from './library';
 import { ProgressBar } from './progress-bar';
+import { HardcoverOptions } from './hardcover-options';
 import { VisitLog } from './visit-log';
-import { safeGet, safeSet } from './storage';
-
-const OPTIONS_KEY = 'ao3.hardcoverOptions';
 
 type Stage = 'options' | 'running' | 'done';
 
-/** the options last used in this browser, over the defaults - the ticked works are never kept */
-function savedOptions(): SyncOptions {
-  try {
-    const saved = JSON.parse(safeGet(OPTIONS_KEY) || '{}') as Partial<SyncOptions>;
-    // saved before each list had a tick of its own: an empty name was the list unticked
-    if (saved.useMainList === undefined && saved.mainList === '') Object.assign(saved, { useMainList: false, mainList: DEFAULT_SYNC_OPTIONS.mainList });
-    if (saved.useRecList === undefined && saved.recList === '') Object.assign(saved, { useRecList: false, recList: DEFAULT_SYNC_OPTIONS.recList });
-    // saved with one box for both: "add new tags to fics already there" unticked keeps both as they were
-    const old = saved as Partial<SyncOptions> & { tagExisting?: boolean };
-    if (old.tagExisting === false && old.keepBookTags === undefined && old.keepJournalTags === undefined)
-      Object.assign(saved, { keepBookTags: true, keepJournalTags: true });
-    delete old.tagExisting;
-    // saved with one box for all of a fic's AO3 tags: ticked meant fandoms, relationships, characters and additional tags
-    const older = saved as Partial<SyncOptions> & { ficTags?: boolean; journalFicTags?: boolean };
-    if (older.ficTags && older.bookFandoms === undefined)
-      Object.assign(saved, { bookFandoms: true, bookRelationships: true, bookCharacters: true, bookAdditional: true });
-    if (older.journalFicTags && older.journalRelationships === undefined)
-      Object.assign(saved, { journalFandoms: true, journalRelationships: true, journalCharacters: true, journalAdditional: true });
-    // saved before the kinds sat under one box of their own: a kind ticked means the box is too
-    if (saved.bookAo3Tags === undefined && (['bookFandoms', 'bookRelationships', 'bookCharacters', 'bookAdditional', 'bookRating'] as const).some((k) => saved[k]))
-      saved.bookAo3Tags = true;
-    delete older.ficTags;
-    delete older.journalFicTags;
-    const skipFandoms = Array.isArray(saved.skipFandoms) ? saved.skipFandoms.filter((f) => typeof f === 'string') : [];
-    return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms, workIds: null };
-  } catch {
-    return { ...DEFAULT_SYNC_OPTIONS };
-  }
-}
 
 /**
  * The Sync with Hardcover window: signing in, the options, the sync itself and how it went.
@@ -74,7 +46,7 @@ function savedOptions(): SyncOptions {
  */
 @Component({
   selector: 'app-hardcover-dialog',
-  imports: [ProgressBar],
+  imports: [ProgressBar, HardcoverOptions],
   templateUrl: './hardcover-dialog.html',
   styleUrl: './hardcover-dialog.css',
 })
@@ -94,10 +66,9 @@ export class HardcoverDialog {
 
   protected readonly membershipUrl = MEMBERSHIP_URL;
   protected readonly privacy = PRIVACY;
-  protected readonly statuses = READING_STATUSES;
   protected readonly statusLabel = computed(() => READING_STATUSES.find((s) => s.id === this.options().status)?.label ?? 'Read');
   protected readonly dailyLimit = DAILY_NEW_BOOKS;
-  protected readonly options = signal<SyncOptions>(savedOptions());
+  protected readonly options = signal<SyncOptions>(savedSyncOptions());
   protected readonly stage = signal<Stage>('options');
   protected readonly checking = signal(false);
   protected readonly problem = signal('');
@@ -159,7 +130,8 @@ export class HardcoverDialog {
       ].filter(Boolean);
       const tagWords = [
         ...tagged,
-        o.journalFandoms ? 'its fandoms' : '',
+        // only while the fic's own AO3 tags are ticked, as the helper sends them
+        journalKinds(o).fandoms ? 'its fandoms' : '',
         o.journalRecTag && o.journalRecName.trim() ? `"${o.journalRecName.trim()}" for a recommended bookmark` : '',
       ]
         .filter(Boolean)
@@ -226,10 +198,10 @@ export class HardcoverDialog {
     worksToSync(this.library.worksById().values(), { ...this.options(), workIds: this.workIds() }),
   );
   protected readonly covered = computed(() => this.coveredWorks().length);
-  /** every fandom among those fics, ticked unless left out before - for "Make a list for each fandom" */
+  /** every fandom among those fics, unticked unless ticked before - for "Make a list for each fandom" */
   protected readonly fandoms = computed(() => {
-    const skipped = this.options().skipFandoms;
-    return fandomsAmong(this.coveredWorks()).map((f) => ({ ...f, ticked: !skipped.some((s) => sameListName(s, f.name)) }));
+    const ticked = this.options().listFandoms;
+    return fandomsAmong(this.coveredWorks()).map((f) => ({ ...f, ticked: ticked.some((s) => sameListName(s, f.name)) }));
   });
   protected readonly fandomsTicked = computed(() => this.fandoms().filter((f) => f.ticked).length);
   /** the creation order matters only when more than a day's worth of fic pages could be wanted */
@@ -270,36 +242,18 @@ export class HardcoverDialog {
   }
 
 
-  /** a fandom ticked or unticked for a list of its own - remembered for next time */
-  protected tickFandom(name: string, ticked: boolean): void {
-    const rest = this.options().skipFandoms.filter((s) => !sameListName(s, name));
-    this.set('skipFandoms', ticked ? rest : [...rest, name]);
-  }
-
-  protected tickAllFandoms(ticked: boolean): void {
-    const shown = this.fandoms().map((f) => f.name);
-    const rest = this.options().skipFandoms.filter((s) => !shown.some((name) => sameListName(s, name)));
-    this.set('skipFandoms', ticked ? rest : [...rest, ...shown]);
-  }
-
   protected back(): void {
     this.page.update((n) => Math.max(1, n - 1));
   }
 
   protected set<K extends keyof SyncOptions>(key: K, value: SyncOptions[K]): void {
-    this.options.update((o) => ({ ...o, [key]: value }));
-    const { workIds: _ignored, ...kept } = this.options();
-    void _ignored;
-    safeSet(OPTIONS_KEY, JSON.stringify(kept));
+    this.apply({ [key]: value } as Partial<SyncOptions>);
   }
 
-  protected setPrivacy(key: 'entryPrivacy' | 'journalPrivacy' | 'listPrivacy', value: string): void {
-    this.set(key, Number(value) as Privacy);
-  }
-
-  protected setStatus(value: string): void {
-    const status = Number(value) as ReadingStatus;
-    if (READING_STATUSES.some((s) => s.id === status)) this.set('status', status);
+  /** options changed on a page - kept in this browser for the next sync, and shown in User settings */
+  protected apply(changed: Partial<SyncOptions>): void {
+    this.options.update((o) => ({ ...o, ...changed }));
+    saveSyncOptions(this.options());
   }
 
   protected setOrder(value: string): void {
@@ -339,7 +293,11 @@ export class HardcoverDialog {
     this.stage.set('running');
     this.state.busy.set(true);
     this.progress.set({ percent: null, caption: 'Starting...' });
-    const options = { ...this.options(), workIds: this.workIds() };
+    const options = {
+      ...this.options(),
+      workIds: this.workIds(),
+      skipFandoms: fandomsLeftOut(this.coveredWorks(), this.options().listFandoms),
+    };
     // the reading history stays behind: the sync reads only the newest reading
     const works = this.coveredWorks().map(({ indexes: _history, ...work }) => (void _history, work as Record<string, unknown>));
     const background = this.background() && !this.backgroundBlocked();
