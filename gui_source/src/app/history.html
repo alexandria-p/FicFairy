@@ -65,7 +65,8 @@
           background run left paused ends, keeping what it saved, and can be resumed.
         </p>
       }
-      @if (active.background) {
+      <!-- a Hardcover sync is followed from any page, in the background or not: its window replays it -->
+      @if (active.background || isHardcover(active)) {
         <div class="run-resume">
           <button type="button" class="button primary" (click)="viewProgress.emit(active)">
             View progress

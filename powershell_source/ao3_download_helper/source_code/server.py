@@ -1226,6 +1226,8 @@ def action_name(action: str) -> str:
         ACTION_IMPORT: strings.ACTION_NAME_IMPORT,
         ACTION_CUSTOM: strings.ACTION_NAME_CUSTOM,
         ACTION_QUICK: strings.ACTION_NAME_QUICK,
+        # not a run in ACTIONS, but it holds the helper as one does, so the banner and History name it
+        ACTION_HARDCOVER: HARDCOVER_ACTION_NAME,
     }.get(action, action)
 
 

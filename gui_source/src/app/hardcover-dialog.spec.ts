@@ -485,5 +485,24 @@ describe('the Sync with Hardcover window', () => {
       expect(w.el.textContent).toContain('Looking for fics on Hardcover (20 of 1729)');
       jobs.activeRuns.set([]);
     });
+
+    it('answers the library for a sync not in the background that it follows, so a reloaded page picks it up', async () => {
+      const jobs = TestBed.inject(Jobs);
+      const library = TestBed.inject(Library);
+      const store = new MemoryStore();
+      library.store.set(store as never);
+      let events: ((event: JobEvent) => void) | null = null;
+      jobs.stream = (_id, onEvent) => { events = onEvent; return () => undefined; };
+      const answered: { job: string; request: string; store: unknown }[] = [];
+      jobs.answerStorage = async (job, request, used) => { answered.push({ job, request: request.id, store: used }); };
+      jobs.activeRuns.set([{ id: 'job-4', action: 'hardcover' as never, actionName: 'Sync with Hardcover', background: false, started: '', paused: false, step: '' }]);
+      const w = await open();
+      events!({ type: 'storage', id: 'r1', op: 'read', path: 'hardcover/1.json' } as never);
+      await w.fixture.whenStable();
+      expect(answered).toEqual([{ job: 'job-4', request: 'r1', store }]);
+      // only Stop while it goes: it needs this page, so there is no carrying on in the background
+      expect(w.el.querySelector('.continue-background')).toBeNull();
+      jobs.activeRuns.set([]);
+    });
   });
 });

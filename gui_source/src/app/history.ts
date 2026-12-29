@@ -194,6 +194,11 @@ export class History {
   /** a background run to open the progress window onto */
   readonly viewProgress = output<ActiveRun>();
 
+  /** a Hardcover sync, whose window can follow it from any page */
+  protected isHardcover(run: ActiveRun): boolean {
+    return (run.action as string) === 'hardcover';
+  }
+
   /**
    * The runs the helper is working on right now, pinned above the history.
    *
