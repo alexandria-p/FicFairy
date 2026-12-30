@@ -569,6 +569,61 @@ def test_a_collection_chosen_as_a_list_gets_its_fics_and_its_description_on_a_ne
     assert not any('Spooky' in q for q in fake.mutations)
 
 
+def test_syncing_a_collection_list_again_adds_only_the_fics_not_on_it_yet():
+    fake = FakeHardcover()
+    store = MemoryStore()
+
+    def remember_what_was_added():
+        # the stand-in answers from its own lists, so what a sync added is put there for the next one to read
+        for query in fake.mutations:
+            for list_id, book_id in re.findall(r'insert_list_book\(object: \{list_id: (\d+), book_id: (\d+)\}', query):
+                fake.listBooks.append({'id': 900 + len(fake.listBooks), 'list_id': int(list_id), 'book_id': int(book_id)})
+            for book_id in re.findall(r'insert_user_book\(object: \{book_id: (\d+)', query):
+                fake.userBooks.append({'id': 800 + len(fake.userBooks), 'book_id': int(book_id), 'status_id': 3})
+        fake.requests.clear()
+
+    def list_mutations():
+        return [q for q in fake.mutations if 'list' in q]
+
+    holds_one = [{'list': 'Spooky', 'works': ['1'], 'description': ''}]
+    sync(fake, store, collectionLists=True, collectionListWorks=holds_one).run([work('1'), work('2')])
+    assert fake.inserted('insert_list_book') == 3
+    remember_what_was_added()
+    # nothing changed: nothing is added again
+    sync(fake, store, collectionLists=True, collectionListWorks=holds_one).run([work('1'), work('2')])
+    assert list_mutations() == []
+    remember_what_was_added()
+    # the collection now holds the second fic too: only it is added, and only to that list
+    holds_both = [{'list': 'Spooky', 'works': ['1', '2'], 'description': ''}]
+    sync(fake, store, collectionLists=True, collectionListWorks=holds_both).run([work('1'), work('2')])
+    added = re.findall(r'insert_list_book\(object: \{list_id: (\d+), book_id: (\d+)\}', ' '.join(fake.mutations))
+    assert len(added) == 1 and not any('insert_list(' in q for q in fake.mutations)
+    remember_what_was_added()
+    # every book looked at again: still nothing added twice
+    sync(fake, store, collectionLists=True, collectionListWorks=holds_both, recheckBooks=True).run([work('1'), work('2')])
+    assert list_mutations() == []
+    # the sync file lost: Hardcover's own lists stop a second entry
+    sync(fake, MemoryStore(), collectionLists=True, collectionListWorks=holds_both).run([work('1'), work('2')])
+    assert not [q for q in fake.mutations if 'insert_list_book' in q and ('book_id: 1001' in q or 'book_id: 1004' in q)]
+
+
+def test_syncing_only_recs_never_links_or_touches_a_fic_that_is_not_one_even_when_its_book_is_on_hardcover():
+    fake = FakeHardcover()
+    fake.books = [book(1), book(2)]
+    fake.userBooks = [{'id': 500, 'book_id': 2, 'status_id': 3}]  # the fic that is not a rec is on the profile already
+    store = MemoryStore()
+    works = [work('1', bookmark_rec=True), work('2', bookmark_rec=False)]
+    in_a_collection = [{'list': 'Spooky', 'works': ['1', '2'], 'description': ''}]
+    result = sync(fake, store, scope='recs', collectionLists=True, collectionListWorks=in_a_collection,
+                  fandomLists=True, useRecList=True).run(works)
+    assert result['considered'] == 1
+    assert '1' in file_in(store)['works'] and '2' not in file_in(store)['works']
+    # nothing sent names the other fic's book: no entry, tags, journal, list or filing
+    assert fake.mutations and not any(re.search(r'\b(book_id|id): 2\b', q) for q in fake.mutations), fake.mutations
+    # and nothing about it was looked up
+    assert not any('Fic 2' in json.dumps(r) for r in fake.requests)
+
+
 def test_a_damaged_collection_list_is_read_as_none():
     read = hardcover.read_options({'collectionListWorks': [{'list': ' ', 'works': []}, {'list': 'A', 'works': ['1', 2]}, 'x']})
     assert read['collectionListWorks'] == [{'list': 'A', 'works': ['1'], 'description': ''}]
