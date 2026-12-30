@@ -89,6 +89,9 @@ class FakeHardcover:
         self.journaled: list[int] = []
         # every journal entry of the reader's, by book - what unlinking an anonymous fic reads
         self.journalEntries: list[dict] = []
+        # update_book answers 'being processed' this many times before it takes
+        self.processingFor = 0
+        self.paused: list = []
         self.taggings: list[dict] = []
         self.tagCategories: list[dict] = []
         self.next = 1000
@@ -157,6 +160,9 @@ class FakeHardcover:
             return data
         raise AssertionError(f'unexpected query: {query}')
 
+    def _pause(self, seconds: float) -> None:
+        self.paused.append(seconds)
+
     def mutate(self, name: str, query: str):
         made_id = self.next
         self.next += 1
@@ -169,6 +175,9 @@ class FakeHardcover:
                     'edition': {'book': {'id': made_id, 'slug': '' if self.slugLate else f'fic-{made_id}'}}}
         if name == 'update_book':
             book_id = re.search(r'update_book\(id: (\d+)', query)[1]
+            if self.processingFor > 0:
+                self.processingFor -= 1
+                return {'errors': ['This book is being processed. Please try saving again in a moment.'], 'book': {'book_category_id': 1, 'slug': None}}
             return {'errors': None, 'book': {'book_category_id': self.categoryAfterUpdate,
                                              'slug': f'fic-{book_id}' if self.slugLate == 'update' else None}}
         if name == 'insert_author': return {'id': made_id, 'errors': None}

@@ -882,6 +882,25 @@ def is_anonymous(work: dict) -> bool:
     return bool(names) and all(n == norm('Anonymous') for n in names)
 
 
+# how long to wait before asking Hardcover again to file a book it is still processing
+PROCESSING_WAITS = (5, 15, 30)
+
+
+def still_processing(errors: Any) -> bool:
+    """Whether Hardcover refused a change only because it has not finished making the book."""
+
+    return any('being processed' in js_string(e).lower() for e in _list(errors))
+
+
+def book_problem(dto: dict) -> str:
+    """What is wrong with a book about to be sent to Hardcover, or '' when nothing is: it needs a title and an author."""
+
+    if not norm(_text(dto.get('title'))): return 'it has no title'
+    contributions = _list(dto.get('contributions'))
+    if not contributions or not all(js_truthy(_get(c, 'author_id')) for c in contributions): return 'it has no author'
+    return ''
+
+
 def has_title(work: dict) -> bool:
     """Whether the fic has a title - an unrevealed one has none until AO3 reveals it."""
 
@@ -1405,6 +1424,10 @@ class HardcoverSync:
                 # a finished fic was released when AO3 last updated it
                 'release_date': release if release else UNDEFINED,
             }
+            # the book exactly as it would be sent, checked before anything goes: a book once made
+            # cannot be taken back, so one Hardcover would show without a title or an author is never sent
+            problem = book_problem(dto)
+            if problem: raise HardcoverError(f'{problem}, so no book was made for it')
             data = self.api.query(
                 f"mutation {{ insert_book(edition: {gql({'dto': dto})}) {{ id created throttled errors edition {{ book {{ id slug }} }} }} }}",
             )
@@ -1420,19 +1443,29 @@ class HardcoverSync:
                 # the description, category and literary type are not part of a new edition, so set
                 # straight after - and read back, so a book that did not end up as Fan Fiction is said
                 series = self._series_for(work, authors)
-                updated = self.api.query(
-                    f"mutation {{ update_book(id: {js_string(book['id'])}, book: {gql({'dto': {'description': description_for(work), 'book_category_id': FAN_FICTION, 'literary_type_id': filing['literary_type_id'], 'series': series if series is not None else UNDEFINED}})}) "
-                    '{ errors book { book_category_id slug } } }',
-                )
+                filing_dto = {'description': description_for(work), 'book_category_id': FAN_FICTION, 'literary_type_id': filing['literary_type_id'], 'series': series if series is not None else UNDEFINED}
+                # Hardcover can still be processing a book it has just made, and refuses to change it until
+                # it is done ("This book is being processed") - so filing it is tried again after a wait
+                for wait in (*PROCESSING_WAITS, None):
+                    updated = self.api.query(
+                        f"mutation {{ update_book(id: {js_string(book['id'])}, book: {gql({'dto': filing_dto})}) "
+                        '{ errors book { book_category_id slug } } }',
+                    )
+                    if _get(updated, 'update_book', 'book', 'book_category_id') == FAN_FICTION or wait is None: break
+                    if not still_processing(_get(updated, 'update_book', 'errors')): break
+                    self.report.line(f"work {work['id']}: Hardcover is still processing its new book - filing it as Fan Fiction again in {wait} seconds")
+                    self.api._pause(wait)
                 # a new book's page address may only be set once the book is: this answer is the next chance
                 later = _get(updated, 'update_book', 'book', 'slug')
                 if not js_truthy(slug) and js_truthy(later): slug = later
-                if _get(updated, 'update_book', 'book', 'book_category_id') != FAN_FICTION:
+                filed = _get(updated, 'update_book', 'book', 'book_category_id') == FAN_FICTION
+                if not filed:
                     why = '; '.join(js_string(e) for e in _list(_get(updated, 'update_book', 'errors')))
                     self.result['notFiled'].append({'id': work['id'], 'title': work.get('title'), 'error': why or 'not in the Fan Fiction category'})
-                    self.report.line(f"work {work['id']}: added to Hardcover's database, but not filed as Fan Fiction{f' ({why})' if why else ''} - set it by hand on Hardcover")
+                    self.report.line(f"work {work['id']}: added to Hardcover's database, but not filed as Fan Fiction yet{f' ({why})' if why else ''} - tried again on the next sync")
+                # a book not filed is left undescribed, so the next sync's check of existing books files it
                 self._track(work['id'], {'book_id': book['id'], 'slug': slug if slug is not None else '',
-                                         'created_at': iso_time(self._ms()), 'described': True})
+                                         'created_at': iso_time(self._ms()), 'described': filed})
                 self.made_now.add(work['id'])
                 self.report.line(f"work {work['id']}: added {js_string(work.get('title'))} to Hardcover's database")
             return {'found': {'id': book['id'], 'slug': slug if slug is not None else ''}, 'created': created}

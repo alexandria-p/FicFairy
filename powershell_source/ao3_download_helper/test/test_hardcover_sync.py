@@ -763,6 +763,38 @@ def test_a_fic_page_is_made_by_its_title_set_as_fan_fiction_with_its_description
     again = sync(fake, MemoryStore()).run([work('2')])
     assert [p['id'] for p in again['notFiled']] == ['2']
 
+
+def test_a_new_book_hardcover_is_still_processing_is_filed_again_after_a_wait():
+    fake = FakeHardcover()
+    fake.processingFor = 2
+    lines: list = []
+    made = sync(fake, MemoryStore(), lines).run([work('1')])
+    assert len([q for q in fake.mutations if 'update_book(' in q]) == 3
+    assert fake.paused == list(hardcover.PROCESSING_WAITS[:2])
+    assert made['notFiled'] == []
+    assert any('still processing its new book' in line for line in lines)
+
+
+def test_a_new_book_still_not_filed_after_every_wait_is_filed_on_the_next_sync():
+    fake = FakeHardcover()
+    fake.processingFor = 99
+    store = MemoryStore()
+    made = sync(fake, store).run([work('1')])
+    assert [p['id'] for p in made['notFiled']] == ['1']
+    assert file_in(store)['works']['1']['described'] is False
+    fake.processingFor = 0
+    fake.books = [{'id': file_in(store)['works']['1']['book_id'], 'slug': 'x', 'title': 'Fic 1', 'authors': ['author1']}]
+    fake.mutations.clear()
+    sync(fake, store).run([work('1')])
+    assert any(f'book_category_id: {FAN_FICTION}' in q for q in fake.mutations if 'update_book(' in q)
+
+
+def test_a_book_is_checked_as_it_would_be_sent_and_never_sent_without_a_title_or_author():
+    assert hardcover.book_problem({'title': ' ', 'contributions': [{'author_id': 1}]}) == 'it has no title'
+    assert hardcover.book_problem({'title': 'A', 'contributions': []}) == 'it has no author'
+    assert hardcover.book_problem({'title': 'A', 'contributions': [{'author_id': None}]}) == 'it has no author'
+    assert hardcover.book_problem({'title': 'A', 'contributions': [{'author_id': 3}]}) == ''
+
 # endregion
 
 

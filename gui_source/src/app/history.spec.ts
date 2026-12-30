@@ -310,7 +310,7 @@ describe('History', () => {
     expect(settings.querySelector('.hardcover-summary')?.textContent?.replace(/\s+/g, ' ')).toContain('3 fics looked at, 1 unchanged since the last sync, 9 requests sent to Hardcover');
     expect(settings.textContent).toContain('journal entries with the comment');
     const groups = Array.from(element.querySelectorAll('.ids summary')).map((d) => d.textContent?.replace(/\s+/g, ' ').trim());
-    expect(groups).toEqual(['Unable to add to Hardcover 1', 'Added to your Hardcover profile 1', 'Updated on Hardcover 1', "Newly added to Hardcover's database 1"]);
+    expect(groups).toEqual(['Unable to add to Hardcover 1', 'Added to your Hardcover profile 1', 'Already on your Hardcover profile - updated 1', "Newly added to Hardcover's database 1"]);
     expect(settings.querySelector('.hardcover-unable')?.textContent).toBe('1 unable to add to Hardcover');
     // opened, each says why
     const unable = element.querySelector('details.ids') as HTMLDetailsElement;

@@ -107,10 +107,10 @@ export class History {
       });
       return [
         { label: 'Unable to add to Hardcover', ...problems([...(run.hardcover.waiting ?? []), ...(run.hardcover.failures ?? [])]) },
-        { label: 'Added, but not filed as Fan Fiction', ...problems(run.hardcover.notFiled) },
+        { label: 'Added, but not filed as Fan Fiction yet (tried again on the next sync)', ...problems(run.hardcover.notFiled) },
         { label: 'Rating not sent (more than one rating tag)', ...problems(run.hardcover.ratingConflicts) },
         { label: 'Added to your Hardcover profile', ids: run.hardcover.added ?? [] },
-        { label: 'Updated on Hardcover', ids: run.hardcover.updated ?? [] },
+        { label: 'Already on your Hardcover profile - updated', ids: run.hardcover.updated ?? [] },
         { label: "Newly added to Hardcover's database", ids: run.hardcover.booksMade ?? [] },
         { label: 'Description added to the book on Hardcover', ids: run.hardcover.described ?? [] },
         { label: 'Book moved into Fan Fiction on Hardcover', ids: run.hardcover.filed ?? [] },
