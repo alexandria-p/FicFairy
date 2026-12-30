@@ -515,35 +515,58 @@ def test_an_unrevealed_fic_is_unlinked_from_the_blank_book_ficfairy_made_for_it_
     assert file_in(store)['works'] == {}
 
 
-def test_a_fic_in_progress_gets_no_release_date_unless_asked():
+def test_a_fic_in_progress_gets_a_release_date_from_the_date_chosen_unless_turned_off():
+    # the fic's own dates on AO3, never when FicFairy indexed it
+    going = {**work('1'), 'chapters_total': None, 'chapters_published': 2, 'date_updated': '2026-03-04', 'date_created': '2025-01-02',
+             'last_indexed': '2026-12-20T10:00:00', 'indexes': [{'last_indexed': '2026-11-01T10:00:00'}]}
+
+    def released(**chosen) -> str:
+        fake = FakeHardcover()
+        sync(fake, MemoryStore(), **chosen).run([going])
+        made = next(q for q in fake.mutations if 'insert_book(' in q)
+        return made.split('release_date: "')[1].split('"')[0] if 'release_date' in made else ''
+
+    assert DEFAULT_SYNC_OPTIONS['datePlanned'] is True and DEFAULT_SYNC_OPTIONS['plannedDateFrom'] == 'updated'
+    assert released(datePlanned=False) == ''
+    assert released(datePlanned=True) == '2026-03-04'
+    assert released(datePlanned=True, plannedDateFrom='created') == '2025-01-02'
+    # no date created known: its last update, rather than no date
     fake = FakeHardcover()
-    going = {**work('1'), 'chapters_total': None, 'chapters_published': 2, 'date_updated': '2026-03-04'}
-    sync(fake, MemoryStore()).run([going])
-    assert 'release_date' not in next(q for q in fake.mutations if 'insert_book(' in q)
+    sync(fake, MemoryStore(), datePlanned=True, plannedDateFrom='created').run([{**going, 'date_created': None}])
+    assert 'release_date: "2026-03-04"' in next(q for q in fake.mutations if 'insert_book(' in q)
+    # a finished fic is always released on its last update, whatever is chosen
     fake = FakeHardcover()
-    sync(fake, MemoryStore(), datePlanned=True).run([going])
+    sync(fake, MemoryStore(), datePlanned=True, plannedDateFrom='created').run([{**work('1'), 'date_updated': '2026-03-04', 'date_created': '2025-01-02'}])
     assert 'release_date: "2026-03-04"' in next(q for q in fake.mutations if 'insert_book(' in q)
 
 
-def test_a_book_already_on_hardcover_with_no_release_date_is_dated_only_on_an_exact_match_and_only_when_asked():
+def test_an_unknown_release_date_source_reads_as_date_updated():
+    assert hardcover.read_options({'plannedDateFrom': 'tomorrow', 'backdateFrom': 7})['plannedDateFrom'] == 'updated'
+    assert hardcover.read_options({'backdateFrom': 'created'})['backdateFrom'] == 'created'
+
+
+def test_a_book_already_on_hardcover_with_no_release_date_is_backdated_only_on_an_exact_match_and_only_when_asked():
     fake = FakeHardcover()
     fake.books = [{'id': 1, 'slug': 'a', 'title': 'Fic 1', 'authors': ['author1'], 'released': None},
                   {'id': 2, 'slug': 'b', 'title': 'Fic 2', 'authors': ['author2', 'someone else'], 'released': None},
                   {'id': 3, 'slug': 'c', 'title': 'Fic 3', 'authors': ['author3']}]
     store = MemoryStore()
-    works = [{**work(i), 'date_updated': '2026-03-04'} for i in ['1', '2', '3']]
-    sync(fake, store).run(works)
+    works = [{**work(i), 'date_updated': '2026-03-04', 'date_created': '2024-05-06', 'last_indexed': '2026-12-20T10:00:00'}
+             for i in ['1', '2', '3']]
+    # giving new books a date does not backdate books already there
+    sync(fake, store, datePlanned=True).run(works)
     assert not any('release_date' in q for q in fake.mutations if 'update_book(' in q)
+    assert DEFAULT_SYNC_OPTIONS['backdateExisting'] is False
     fake.requests.clear()
     lines: list = []
-    sync(fake, store, lines, datePlanned=True).run(works)
+    sync(fake, store, lines, backdateExisting=True, backdateFrom='created').run(works)
     dated = [q for q in fake.mutations if 'update_book(' in q and 'release_date' in q]
-    assert len(dated) == 1 and 'update_book(id: 1,' in dated[0] and 'release_date: "2026-03-04"' in dated[0]
+    assert len(dated) == 1 and 'update_book(id: 1,' in dated[0] and 'release_date: "2024-05-06"' in dated[0]
     assert any('so no longer shown as planned' in line for line in lines)
     assert all(file_in(store)['works'][i]['dated'] is True for i in ['1', '2', '3'])
     # looked at once: the next sync asks nothing more about them
     fake.requests.clear()
-    sync(fake, store, datePlanned=True).run(works)
+    sync(fake, store, backdateExisting=True).run(works)
     assert not any('update_book(' in q for q in fake.mutations), fake.mutations
 
 

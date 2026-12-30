@@ -430,6 +430,49 @@ describe('the Sync with Hardcover window', () => {
       expect(localStorage.getItem('ao3.hardcoverOptions') ?? '').not.toContain('unlinkAnonymous');
     });
 
+    it('gives new books for fics in progress a release date by default, from the date chosen on the first page', async () => {
+      const w = await ready();
+      // ready() leaves the window on the review page: back to the first
+      for (let i = 0; i < 4; i++) {
+        [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.trim() === 'Back')!.click();
+        w.fixture.detectChanges();
+      }
+      const box = w.box('datePlanned');
+      expect(box.checked).toBe(true);
+      expect(w.el.querySelector('details.how-it-works input[name=datePlanned]')).toBeNull();
+      const from = w.el.querySelector<HTMLSelectElement>('select[name=plannedDateFrom]')!;
+      expect(from.value).toBe('updated');
+      from.value = 'created';
+      from.dispatchEvent(new Event('change'));
+      w.fixture.detectChanges();
+      await w.goTo(5);
+      expect(w.el.querySelector('.review')!.textContent).toContain('when the fic was created on AO3');
+      [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Start sync'))!.click();
+      await w.fixture.whenStable();
+      expect(w.calls.sent!.options['datePlanned']).toBe(true);
+      expect(w.calls.sent!.options['plannedDateFrom']).toBe('created');
+      expect(JSON.parse(localStorage.getItem('ao3.hardcoverOptions')!).plannedDateFrom).toBe('created');
+    });
+
+    it('offers backdating books already on Hardcover under Advanced, off to begin with, with the date to use', async () => {
+      const w = await ready();
+      const box = w.el.querySelector<HTMLInputElement>('.how-it-works input[name=backdateExisting]')!;
+      expect(box.checked).toBe(false);
+      expect(w.el.querySelector('select[name=backdateFrom]')).toBeNull();
+      box.click();
+      w.fixture.detectChanges();
+      const from = w.el.querySelector<HTMLSelectElement>('select[name=backdateFrom]')!;
+      expect(from.value).toBe('updated');
+      from.value = 'created';
+      from.dispatchEvent(new Event('change'));
+      w.fixture.detectChanges();
+      expect(w.el.querySelector('.review')!.textContent).toContain('Books already on Hardcover with no release date get one (when the fic was created on AO3)');
+      [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Start sync'))!.click();
+      await w.fixture.whenStable();
+      expect(w.calls.sent!.options['backdateExisting']).toBe(true);
+      expect(w.calls.sent!.options['backdateFrom']).toBe('created');
+    });
+
     it('lends the sign-in, sends the fics without their reading history, follows the sync and takes the sign-in back', async () => {
       const w = await ready();
       // a copy on this computer: no background to carry on in

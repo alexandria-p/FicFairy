@@ -214,7 +214,7 @@ class Report:
 # real ones.
 WRITTEN_AGAINST = {**hardcover.DEFAULT_SYNC_OPTIONS, 'bookRecTag': False, 'useRecList': True, 'journalAo3Tags': True,
                    'bookmarkTags': False, 'bookAo3Tags': False, 'bookRelationships': False, 'bookAdditional': False,
-                   'bookRating': False, 'bookBookmarkTags': False}
+                   'bookRating': False, 'bookBookmarkTags': False, 'datePlanned': False}
 
 
 def options(**chosen) -> dict:

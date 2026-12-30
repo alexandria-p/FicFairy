@@ -7,6 +7,7 @@ import {
   DEFAULT_SYNC_OPTIONS,
   PRIVACY,
   Privacy,
+  RELEASE_DATE_FROM,
   READING_STATUSES,
   ReadingStatus,
   SyncOptions,
@@ -67,6 +68,7 @@ export class HardcoverDialog {
 
   protected readonly membershipUrl = MEMBERSHIP_URL;
   protected readonly privacy = PRIVACY;
+  protected readonly releaseDateFrom = RELEASE_DATE_FROM;
   protected readonly statusLabel = computed(() => READING_STATUSES.find((s) => s.id === this.options().status)?.label ?? 'Read');
   protected readonly dailyLimit = DAILY_NEW_BOOKS;
   protected readonly options = signal<SyncOptions>(savedSyncOptions());
@@ -117,8 +119,11 @@ export class HardcoverDialog {
         ? [`Collections as lists: ${o.listCollections.map((c) => c.list).join(', ')} - each with the fics in this sync its collection holds.`]
         : []),
       ...(o.onlyComplete ? ['Only complete works are included - works in progress are left out.'] : []),
-      ...(o.datePlanned
-        ? ["Fics still in progress get a release date (their last update) on Hardcover, so they are not shown as planned - on new books, and on books already there whose title and authors match the fic's exactly."]
+      ...(o.create && o.datePlanned
+        ? [`New books for fics still in progress get a release date (${o.plannedDateFrom === 'created' ? 'when the fic was created on AO3' : 'its last update'}), so Hardcover does not show them as planned.`]
+        : []),
+      ...(o.backdateExisting
+        ? [`Books already on Hardcover with no release date get one (${o.backdateFrom === 'created' ? 'when the fic was created on AO3' : 'its last update'}) - only where the title and authors match the fic's exactly.`]
         : []),
       ...(o.unlinkAnonymous
         ? ['Anonymous fics an earlier sync linked to a book by a named author, and unrevealed fics linked to any book, are unlinked, and your entry on that book - status, rating, journal entries and list entries - is deleted.']
