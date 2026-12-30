@@ -12,6 +12,7 @@ import {
   SyncOptions,
   SyncResult,
   fandomsAmong,
+  collectionListWorks,
   sameListName,
   typedTags,
   FicTagKinds,
@@ -111,6 +112,9 @@ export class HardcoverDialog {
         : 'Fics already on your Hardcover profile are updated.',
       ...(o.recheckBooks
         ? ["Every fic's book already on Hardcover is checked again for a missing description, the Fan Fiction category and its series."]
+        : []),
+      ...(o.collectionLists && o.listCollections.length
+        ? [`Collections as lists: ${o.listCollections.map((c) => c.list).join(', ')} - each with the fics in this sync its collection holds.`]
         : []),
       ...(o.onlyComplete ? ['Only complete works are included - works in progress are left out.'] : []),
       ...(o.datePlanned
@@ -313,6 +317,9 @@ export class HardcoverDialog {
       ...this.options(),
       workIds: this.workIds(),
       skipFandoms: fandomsLeftOut(this.coveredWorks(), this.options().listFandoms),
+      collectionListWorks: this.options().collectionLists
+        ? collectionListWorks(this.coveredWorks(), this.options().listCollections, this.library.collections())
+        : [],
     };
     // the reading history stays behind: the sync reads only the newest reading
     const works = this.coveredWorks().map(({ indexes: _history, ...work }) => (void _history, work as Record<string, unknown>));

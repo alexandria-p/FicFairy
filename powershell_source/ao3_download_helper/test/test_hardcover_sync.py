@@ -547,6 +547,24 @@ def test_a_book_already_on_hardcover_with_no_release_date_is_dated_only_on_an_ex
     assert not any('update_book(' in q for q in fake.mutations), fake.mutations
 
 
+def test_a_collection_chosen_as_a_list_gets_its_fics_and_its_description_on_a_new_list():
+    fake = FakeHardcover()
+    chosen = [{'list': 'Spooky', 'works': ['1'], 'description': '<p>All things <b>spooky</b>.</p>'}]
+    sync(fake, MemoryStore(), collectionLists=True, collectionListWorks=chosen).run([work('1'), work('2')])
+    made = [q for q in fake.mutations if 'insert_list(' in q and 'name: "Spooky"' in q]
+    assert len(made) == 1 and 'description: "All things spooky."' in made[0]
+    assert fake.inserted('insert_list_book') == 3  # both on the Fanfiction list, the first on Spooky too
+    # turned off, the collection makes no list
+    fake = FakeHardcover()
+    sync(fake, MemoryStore(), collectionLists=False, collectionListWorks=chosen).run([work('1')])
+    assert not any('Spooky' in q for q in fake.mutations)
+
+
+def test_a_damaged_collection_list_is_read_as_none():
+    read = hardcover.read_options({'collectionListWorks': [{'list': ' ', 'works': []}, {'list': 'A', 'works': ['1', 2]}, 'x']})
+    assert read['collectionListWorks'] == [{'list': 'A', 'works': ['1'], 'description': ''}]
+
+
 def test_only_complete_works_are_synced_when_asked():
     going = {**work('1'), 'chapters_total': None, 'chapters_published': 2}
     done = work('2')

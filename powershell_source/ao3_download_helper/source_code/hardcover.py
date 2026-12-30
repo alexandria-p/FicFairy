@@ -351,6 +351,10 @@ DEFAULT_SYNC_OPTIONS: dict = {
     'recList': 'Fanfiction recs',
     'fandomLists': False,
     'skipFandoms': [],
+    # "Import collections as lists": for each chosen collection, its list's name, the collection's
+    # description for a new list, and the fics in this sync it holds - worked out by the page
+    'collectionLists': False,
+    'collectionListWorks': [],
     'journal': True,
     'journalComment': True,
     'journalAo3Tags': False,
@@ -405,6 +409,14 @@ def read_options(raw: dict | None) -> dict:
     for key, value in raw.items():
         if key not in DEFAULT_SYNC_OPTIONS: continue
         default = DEFAULT_SYNC_OPTIONS[key]
+        if key == 'collectionListWorks':
+            if isinstance(value, list):
+                options[key] = [{'list': js_trim(e['list']), 'works': [w for w in e['works'] if isinstance(w, str)],
+                                 'description': e['description'] if isinstance(e.get('description'), str) else ''}
+                                for e in value
+                                if isinstance(e, dict) and isinstance(e.get('list'), str) and js_trim(e['list'])
+                                and isinstance(e.get('works'), list)]
+            continue
         if key == 'workIds':
             if value is None: options[key] = None
             elif isinstance(value, list) and all(isinstance(v, str) for v in value): options[key] = list(value)
@@ -643,6 +655,8 @@ def payload_for(work: dict, options: dict) -> dict:
         skipped = {norm(_text(f)) for f in options.get('skipFandoms') or []}
         lists += [f for f in _list(work.get('fandoms')) if norm(_text(f)) not in skipped]
     if rec and js_truthy(options.get('useRecList')) and _trimmed(options.get('recList')): lists.append(_trimmed(options['recList']))
+    if js_truthy(options.get('collectionLists')):
+        lists += [e['list'] for e in options.get('collectionListWorks') or [] if work.get('id') in e['works']]
     # the comment is the journal entry's text - the summary already went up with the fic's book
     comment = plain_text(work.get('bookmark_notes') or '')
     text = comment if js_truthy(options.get('journalComment')) else ''
@@ -1765,7 +1779,7 @@ class HardcoverSync:
                 lists[name] = row['id']
                 continue
             made = self.api.query(
-                f"mutation {{ insert_list(object: {gql({'name': name, 'privacy_setting_id': self.options['listPrivacy'], 'description': 'Synced from FicFairy'})}) {{ id errors }} }}",
+                f"mutation {{ insert_list(object: {gql({'name': name, 'privacy_setting_id': self.options['listPrivacy'], 'description': self._list_description(name)})}) {{ id errors }} }}",
             )
             made_id = _get(made, 'insert_list', 'id')
             if js_truthy(made_id):
@@ -1773,6 +1787,15 @@ class HardcoverSync:
                 self.report.line(f'Made the Hardcover list {name}.')
         for name, list_id in lists.items(): self.file['lists'][name] = list_id
         return lists
+
+    def _list_description(self, name: str) -> str:
+        """A new list's description: its collection's own, for a collection made a list, else the sync's."""
+
+        if js_truthy(self.options.get('collectionLists')):
+            for entry in self.options.get('collectionListWorks') or []:
+                if entry['list'] == name and js_trim(plain_text(entry.get('description') or '')):
+                    return js_trim(plain_text(entry['description']))
+        return 'Synced from FicFairy'
 
     def _on_profile(self, book_ids: list) -> set:
         """The books, of those given, already on the reader's profile: a status, or any reading journal entry."""
