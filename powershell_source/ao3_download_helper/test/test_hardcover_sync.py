@@ -1344,3 +1344,59 @@ def test_the_defaults_are_the_owners():
     assert (d['journalAo3Tags'], d['useEntryTag'], d['keepJournalTags']) == (False, False, False)
     # lists: synced fics on one, recs and fandoms not, new ones seen by you alone
     assert (d['useMainList'], d['useRecList'], d['fandomLists'], d['listPrivacy']) == (True, False, False, 3)
+
+
+# region resetting a fic on Hardcover
+
+def test_resetting_takes_everything_of_the_readers_off_the_book_and_forgets_the_link_and_syncs_nothing():
+    fake = FakeHardcover()
+    store = MemoryStore()
+    path = hardcover.sync_file_path(ACCOUNT['id'])
+    store.files[path] = json.dumps({'works': {
+        '1': {'book_id': 501, 'list_books': {'Fanfiction': 71}},
+        '2': {'book_id': 502},
+        '3': {'book_id': 503},
+    }})
+    fake.userBooks = [{'id': 11, 'book_id': 501}, {'id': 12, 'book_id': 503}]
+    fake.journalEntries = [{'id': 21, 'book_id': 501, 'event': 'note'}, {'id': 22, 'book_id': 501, 'event': 'read'}]
+    fake.listBooks = [{'id': 72, 'list_id': 9, 'book_id': 501}]
+    fake.taggings = [{'taggable_id': 501, 'spoiler': False, 'tag': {'tag': 'fluff', 'tag_category': {'category': 'Tag'}}}]
+    lines: list = []
+    result = sync(fake, store, lines, resetHistory=True, workIds=['1', '4']).run([work('1'), work('2'), work('3'), work('4')])
+
+    sent = [q for q in fake.mutations]
+    assert any('delete_user_book(id: 11)' in q for q in sent)
+    assert any('delete_reading_journal(id: 21)' in q for q in sent) and any('delete_reading_journal(id: 22)' in q for q in sent)
+    assert any('delete_list_book(id: 72)' in q for q in sent) and any('delete_list_book(id: 71)' in q for q in sent)
+    assert any('upsert_tags(id: 501, type: "Book", tags: [])' in q for q in sent)
+    # the other fics' books are never touched, and nothing is synced or made
+    assert not any('delete_user_book(id: 12)' in q for q in sent)
+    assert not any('insert_' in q or 'update_book' in q or 'insert_user_book' in q for q in sent)
+    assert sorted(file_in(store)['works']) == ['2', '3']
+    assert result['resetIds'] == ['1']
+    assert any('work 4: not linked to Hardcover' in line for line in lines)
+    assert hardcover.run_info('reader', result, 0)['reset'] == ['1']
+
+
+def test_a_book_another_fic_is_still_linked_to_is_only_unlinked_when_reset():
+    fake = FakeHardcover()
+    store = MemoryStore()
+    store.files[hardcover.sync_file_path(ACCOUNT['id'])] = json.dumps({'works': {'1': {'book_id': 501}, '2': {'book_id': 501}}})
+    fake.userBooks = [{'id': 11, 'book_id': 501}]
+    sync(fake, store, resetHistory=True, workIds=['1']).run([work('1'), work('2')])
+    assert not any('delete_' in q or 'upsert_tags' in q for q in fake.mutations)
+    assert sorted(file_in(store)['works']) == ['2']
+
+
+def test_a_reset_hardcover_will_not_take_keeps_the_link_and_is_a_failure():
+    fake = FakeHardcover()
+    fake.deletesIgnored = True
+    store = MemoryStore()
+    store.files[hardcover.sync_file_path(ACCOUNT['id'])] = json.dumps({'works': {'1': {'book_id': 501}}})
+    fake.userBooks = [{'id': 11, 'book_id': 501}]
+    result = sync(fake, store, resetHistory=True, workIds=['1']).run([work('1')])
+    assert '1' in file_in(store)['works']
+    assert result['failures'] and 'still on your profile' in result['failures'][0]['error']
+    assert hardcover.sync_status(result) == 'partial'
+
+# endregion

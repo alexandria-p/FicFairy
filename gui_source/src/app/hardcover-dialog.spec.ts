@@ -417,6 +417,31 @@ describe('the Sync with Hardcover window', () => {
       return { ...w, calls, emit: (event: JobEvent) => events!(event), end: () => closeStream!() };
     }
 
+    it('resets the works asked for on Hardcover after saying what goes, for any account, sending only the reset', async () => {
+      const w = await ready();
+      w.fixture.destroy();
+      const session = TestBed.inject(HardcoverSession);
+      session.account.set({ ...ACCOUNT, allowed: false });
+      session.checkAccount = async () => ({ ...ACCOUNT, allowed: false });
+      const fixture = TestBed.createComponent(HardcoverDialog);
+      fixture.componentRef.setInput('workIds', ['1']);
+      fixture.componentRef.setInput('reset', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('h2')!.textContent).toContain('Reset 1 work on Hardcover');
+      expect(el.querySelector('.reset-history')!.textContent).toContain('cannot be undone');
+      // no sync pages, and no supporter notice: anyone may take their own entries off
+      expect(el.querySelector('.page-count')).toBeNull();
+      expect(el.querySelector('.not-allowed')).toBeNull();
+      el.querySelector<HTMLButtonElement>('footer .start-reset')!.click();
+      await fixture.whenStable();
+      expect(w.calls.sent!.options).toEqual({ resetHistory: true, workIds: ['1'] });
+      expect(w.calls.sent!.works.map((x) => x['id'])).toEqual(['1']);
+      expect(localStorage.getItem('ao3.hardcoverOptions') ?? '').not.toContain('resetHistory');
+    });
+
     it('offers unlinking anonymous fics under Advanced, off to begin with, sent for this sync and never saved', async () => {
       const w = await ready();
       const box = w.el.querySelector<HTMLInputElement>('.how-it-works input[name=unlinkAnonymous]')!;

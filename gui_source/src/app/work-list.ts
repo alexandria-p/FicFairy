@@ -716,13 +716,17 @@ export class WorkList {
   /** the works asked to be unlinked from Hardcover, waiting on the warning; null while none are */
   protected readonly confirmingUnlink = signal<Bookmark[] | null>(null);
   protected readonly unlinkNote = signal('');
+  /** also take everything of the reader's off Hardcover for these works - opt in, unticked each time */
+  protected readonly resetOnHardcover = signal(false);
   protected readonly tickedToUnlink = computed(() => this.selectedShown().filter((work) => !!this.syncedOf(work)));
 
   protected askUnlink(works: Bookmark[]): void {
     this.menuFor.set(null);
     if (this.hardcoverHeld() || !this.library.store()) return;
     const linked = works.filter((work) => !!this.syncedOf(work));
-    if (linked.length) this.confirmingUnlink.set(linked);
+    if (!linked.length) return;
+    this.resetOnHardcover.set(false);
+    this.confirmingUnlink.set(linked);
   }
 
   protected cancelUnlink(): void {
@@ -735,6 +739,12 @@ export class WorkList {
     const store = this.library.store();
     this.confirmingUnlink.set(null);
     if (!works?.length || !store || this.hardcoverHeld()) return;
+    if (this.resetOnHardcover()) {
+      // only the helper can reach Hardcover: the window asks once more, then resets and unlinks there
+      this.jobs.hardcoverReset.set(true);
+      this.jobs.hardcoverAsked.set(works.map((work) => work.id!));
+      return;
+    }
     try {
       const forgotten = await this.hardcover.unlink(store, works.map((work) => work.id!));
       this.unlinkNote.set(`Unlinked ${forgotten} ${forgotten === 1 ? 'work' : 'works'} from Hardcover in FicFairy. Nothing was changed on Hardcover.`);

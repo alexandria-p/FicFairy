@@ -262,6 +262,8 @@ export interface SyncResult {
   ratingConflicts: SyncProblem[];
   /** fic pages made that did not end up in Hardcover's Fan Fiction category - to fix by hand */
   notFiled?: SyncProblem[];
+  /** a reset: the works taken off Hardcover and unlinked */
+  resetIds?: string[];
 }
 
 export interface SyncFile {

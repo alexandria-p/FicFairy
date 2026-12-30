@@ -116,6 +116,7 @@ export class History {
         { label: 'Book moved into Fan Fiction on Hardcover', ids: run.hardcover.filed ?? [] },
         { label: 'Series added to the book on Hardcover', ids: run.hardcover.seriesAdded ?? [] },
         { label: 'Skipped (already in your Hardcover)', ids: run.hardcover.skipped ?? [] },
+        { label: 'Reset on Hardcover and unlinked', ids: run.hardcover.reset ?? [] },
       ];
     }
     return ficLists(run);

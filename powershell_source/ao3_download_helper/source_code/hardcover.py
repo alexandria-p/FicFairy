@@ -341,6 +341,10 @@ DEFAULT_SYNC_OPTIONS: dict = {
     'backdateExisting': False,
     # only complete works synced: works in progress left out
     'onlyComplete': False,
+    # the ticked works unlinked and everything of the reader's on their books taken off Hardcover -
+    # status, rating and dates, every journal entry, every list entry and the account's tags - and
+    # nothing synced; asked for from the Works tab's Unlink, never saved
+    'resetHistory': False,
     'keepBookTags': False,
     'keepJournalTags': False,
     'journalRecTag': True,
@@ -1084,6 +1088,15 @@ class HardcoverSync:
         self.file = read_sync_file(self.store.read(sync_file_path(self.account['id'])), self.account)
         self.file['account'] = {'id': self.account['id'], 'username': self.account['username']}
         try:
+            if js_truthy(self.options.get('resetHistory')):
+                # only the works asked for, whatever else is chosen - nothing is synced
+                asked = set(_list(self.options.get('workIds')))
+                works = [w for w in index if isinstance(w, dict) and w.get('id') in asked]
+                self.result['considered'] = len(works)
+                self.result['resetIds'] = []
+                self._reset_history(works)
+                self.result['finished'] = True
+                return self.result
             works = works_to_sync(index, self.options)
             self.result['considered'] = len(works)
             say(f"{len(works)} fics to sync with Hardcover as {self.account['username']}.")
@@ -1272,6 +1285,100 @@ class HardcoverSync:
                 else:
                     self.report.line(f"work {w['id']}: anonymous, but linked to {titles.get(book_id, 'book ' + js_string(book_id))} on Hardcover - unlinked ({what}); it is linked to a book by Anonymous instead")
         self._save()
+
+    def _reset_history(self, works: list[dict]) -> None:
+        """Unlinked, with everything of the reader's on each fic's book taken off Hardcover - asked for, per fic.
+
+        The profile entry (status, rating and dates), every journal entry of the reader's on the book
+        (status events too), every entry on the reader's lists, and the account's tags on the book
+        (its content warnings among them). The book itself stays: it is Hardcover's, and others may
+        read it. A book another fic not being reset is still linked to is only unlinked. Anything that
+        will not go - or an entry still on the profile when read back - keeps the link, so the reader
+        can try again.
+        """
+
+        say = self.report.line
+        linked = [w for w in works if js_truthy(_get(self.file['works'].get(w['id']), 'book_id'))]
+        for w in works:
+            if w not in linked: say(f"work {w['id']}: not linked to Hardcover - nothing to reset")
+        if not linked:
+            self._save()
+            return
+        n = len(linked)
+        say(f"Resetting {n} {'fic' if n == 1 else 'fics'} on Hardcover: your status, rating, journal entries, list entries and tags on {'its book' if n == 1 else 'their books'} are taken off, and the link in FicFairy forgotten.")
+        self._stage('Reading your entries on Hardcover')
+        ids = {w['id'] for w in linked}
+        books: dict = {}
+        for w in linked: books.setdefault(self.file['works'][w['id']]['book_id'], []).append(w)
+        # a book a fic not being reset is still linked to keeps the reader's entry - only the link goes
+        kept = {r.get('book_id') for k, r in self.file['works'].items() if k not in ids}
+        clear = [b for b in books if b not in kept]
+        entries: dict = {}
+        notes: dict = {}
+        listed: dict = {}
+        tagged: set = set()
+        for group in _chunks(clear, LOOKUP_CHUNK):
+            entries.update(self._user_books(group))
+            data = self.api.query(
+                'query ($me: Int!, $ids: [Int!]) { reading_journals(where: {user_id: {_eq: $me}, book_id: {_in: $ids}}, limit: 1000) { id book_id event } }',
+                {'me': self.account['id'], 'ids': group},
+            )
+            for row in _rows(data, 'reading_journals'): notes.setdefault(row.get('book_id'), []).append(row.get('id'))
+            data = self.api.query(
+                'query ($me: Int!, $ids: [Int!]) { list_books(where: {book_id: {_in: $ids}, list: {user_id: {_eq: $me}}}, limit: 1000) { id book_id } }',
+                {'me': self.account['id'], 'ids': group},
+            )
+            for row in _rows(data, 'list_books'): listed.setdefault(row.get('book_id'), []).append(row.get('id'))
+            data = self.api.query(
+                'query ($me: Int!, $ids: [bigint!]) { taggings(where: {user_id: {_eq: $me}, taggable_type: {_eq: "Book"}, taggable_id: {_in: $ids}}, limit: 1000) { taggable_id } }',
+                {'me': self.account['id'], 'ids': group},
+            )
+            for row in _rows(data, 'taggings'): tagged.add(js_number(row.get('taggable_id')))
+        # the sync's own list entries, which the reader's lists were read for already - kept in case the read missed one
+        for book_id in clear:
+            for w in books[book_id]:
+                for key in js_keys(self.file['works'][w['id']].get('list_books') or {}):
+                    list_book = self.file['works'][w['id']]['list_books'][key]
+                    if js_truthy(list_book) and list_book not in listed.get(book_id, []): listed.setdefault(book_id, []).append(list_book)
+        done_count = 0
+        for at, (book_id, these) in enumerate(books.items()):
+            self.report.progress(at, len(books), 'Resetting on Hardcover')
+            batch = _Batch(self.api)
+            failures: list[str] = []
+            removed: list[str] = []
+
+            def done(what: str, key: str = 'id') -> Callable[[dict | None, str], None]:
+                def said(result: dict | None, error: str) -> None:
+                    if error or not result: failures.append(f"{what}: {error or 'not removed'}")
+                    elif what not in removed: removed.append(what)
+                return said
+
+            if book_id in clear:
+                entry = entries.get(book_id)
+                if entry and js_truthy(entry.get('id')):
+                    batch.add(f"delete_user_book(id: {js_string(entry['id'])}) {{ id }}", done('status, rating and dates'))
+                for note_id in notes.get(book_id, []):
+                    if js_truthy(note_id): batch.add(f"delete_reading_journal(id: {js_string(note_id)}) {{ id }}", done('journal entries'))
+                for list_book in listed.get(book_id, []):
+                    batch.add(f"delete_list_book(id: {js_string(list_book)}) {{ id }}", done('list entries'))
+                if js_number(book_id) in tagged:
+                    # sending no tags sets the account's tags on the book to none, content warnings included
+                    batch.add(f'upsert_tags(id: {js_string(book_id)}, type: "Book", tags: []) {{ tags {{ tag }} }}', done('tags and content warnings'))
+            batch.flush()
+            if book_id in clear and not failures and book_id in self._user_books([book_id]):
+                failures.append('Hardcover said your entry was removed, but it is still on your profile')
+            for w in these:
+                if failures:
+                    self._fail(w, f"could not reset it on Hardcover ({'; '.join(dict.fromkeys(failures))}) - still linked, try again")
+                    continue
+                self.file['works'].pop(w['id'], None)
+                self.result['resetIds'].append(w['id'])
+                done_count += 1
+                if book_id not in clear: what = 'another fic is still linked to its book, so your entry there was left'
+                else: what = 'took off ' + (', '.join(removed) if removed else 'nothing - none of yours was on it')
+                say(f"work {w['id']}: reset on Hardcover - {what}; unlinked in FicFairy")
+            self._save()
+        say(f"Reset {done_count} of {n} {'fic' if n == 1 else 'fics'} on Hardcover.")
 
     def _fill_slugs(self) -> None:
         """The page address of every synced fic saved without one - one request per LOOKUP_CHUNK, none when all are known."""
@@ -2103,7 +2210,9 @@ def run_info(account_username: str, result: dict | None, requests: int, now: Cal
     """What a Hardcover sync's run record holds beyond a run's (`HardcoverRunInfo`)."""
 
     r = result or {}
-    return {
+    # only a reset says what it reset: an ordinary sync's record is as the page wrote it
+    reset = {'reset': r['resetIds']} if 'resetIds' in r else {}
+    return {**reset,
         'account': account_username,
         'requests': requests,
         'considered': r.get('considered', 0),

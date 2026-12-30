@@ -913,6 +913,33 @@ describe('WorkList filtering by length, completion and Hardcover', () => {
     expect(element.querySelector('.unlink-ticked')!.textContent).toContain('Unlink 1 work from Hardcover');
   });
 
+  it('hands the works to the Hardcover window to reset when asked to remove their history there too', async () => {
+    Object.defineProperty(TestBed.inject(HardcoverSession), 'configured', { value: () => true });
+    const store = new MemoryStore();
+    store.files.set('hardcover/7.json', JSON.stringify({ works: { '3': { book_id: 1, syncs: [{ at: 'x' }] } } }));
+    TestBed.inject(Library).store.set(store as never);
+    await TestBed.inject(HardcoverState).load(store);
+    await listing(SIZED);
+    const blurb = Array.from(element.querySelectorAll('.blurb')).find((b) => b.textContent!.includes('Middling and done'))!;
+    blurb.querySelector<HTMLButtonElement>('.entry-menu-toggle')!.click();
+    fixture.detectChanges();
+    blurb.querySelector<HTMLButtonElement>('.unlink-hardcover')!.click();
+    fixture.detectChanges();
+    const modal = element.querySelector('.unlink-modal')!;
+    const box = modal.querySelector<HTMLInputElement>('input[name=resetOnHardcover]')!;
+    expect(box.checked).toBe(false);
+    box.click();
+    fixture.detectChanges();
+    expect(modal.querySelector('footer .primary')!.textContent).toContain('Next');
+    modal.querySelector<HTMLButtonElement>('footer .primary')!.click();
+    await fixture.whenStable();
+    const jobs = TestBed.inject(Jobs);
+    expect(jobs.hardcoverAsked()).toEqual(['3']);
+    expect(jobs.hardcoverReset()).toBe(true);
+    // nothing forgotten in the page: the helper unlinks once Hardcover has taken the entries off
+    expect(JSON.parse(store.files.get('hardcover/7.json')!).works['3']).toBeTruthy();
+  });
+
   it('unlinks a synced work from Hardcover in the library only, after a warning, signed out too', async () => {
     Object.defineProperty(TestBed.inject(HardcoverSession), 'configured', { value: () => true });
     const store = new MemoryStore();

@@ -1674,7 +1674,8 @@ def run_hardcover(job: Job) -> None:
         # checked at every sync: a membership can end
         account = hardcover.check_account(api)
         job.hardcover_account = account
-        if not account.get('allowed'):
+        # taking the reader's own entries off needs no supporter account - only adding books does
+        if not account.get('allowed') and not hardcover.js_truthy(job.options.get('resetHistory')):
             raise hardcover.HardcoverError('Syncing with Hardcover needs a Hardcover supporter '
                                            'or librarian account.')
         sync = hardcover.HardcoverSync(api, Store(), account, job.options, Report())

@@ -403,7 +403,7 @@
 }
 
 @if (hardcoverFor() !== undefined) {
-  <app-hardcover-dialog [workIds]="hardcoverFor() ?? null" (closed)="hardcoverFor.set(undefined)" />
+  <app-hardcover-dialog [workIds]="hardcoverFor() ?? null" [reset]="hardcoverReset()" (closed)="hardcoverFor.set(undefined)" />
 }
 
 @if (dialogAction(); as action) {

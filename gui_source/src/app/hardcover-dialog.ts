@@ -30,6 +30,7 @@ import { DropboxLibraryStore, LibraryStore, StorageRequest } from './library-sto
 import { HelperConnection } from './helper-connection';
 import { savedRunLogLines, savedTrimOldRunLogs } from './run-logs';
 import { Library } from './library';
+import { Bookmark } from './bookmarks';
 import { ProgressBar } from './progress-bar';
 import { HardcoverOptions } from './hardcover-options';
 import { VisitLog } from './visit-log';
@@ -63,6 +64,12 @@ export class HardcoverDialog {
 
   /** the works ticked on the Works tab, by number; null syncs the whole index */
   readonly workIds = input<string[] | null>(null);
+  /**
+   * those works reset on Hardcover instead of synced: unlinked, with everything of the reader's on
+   * their books taken off (status, rating, dates, journal entries, list entries, tags) - asked for
+   * from the Works tab's Unlink. Needs no supporter account.
+   */
+  readonly reset = input(false);
   readonly closed = output<void>();
 
   protected readonly membershipUrl = MEMBERSHIP_URL;
@@ -207,13 +214,19 @@ export class HardcoverDialog {
   });
   protected readonly title = computed(() => {
     const n = this.ticked();
+    if (this.reset()) return `Reset ${n} ${n === 1 ? 'work' : 'works'} on Hardcover`;
     if (!this.workIds()) return 'Sync with Hardcover';
     return `Sync ${n} ${n === 1 ? 'work' : 'works'} with Hardcover`;
   });
   /** the fics this sync covers, with the options as they stand */
-  private readonly coveredWorks = computed(() =>
-    worksToSync(this.library.worksById().values(), { ...this.options(), workIds: this.workIds() }),
-  );
+  private readonly coveredWorks = computed(() => {
+    // a reset is for exactly the works asked for, whatever the sync's options say
+    if (this.reset()) {
+      const byId = this.library.worksById();
+      return (this.workIds() ?? []).map((id) => byId.get(id)).filter((w): w is Bookmark => !!w);
+    }
+    return worksToSync(this.library.worksById().values(), { ...this.options(), workIds: this.workIds() });
+  });
   protected readonly covered = computed(() => this.coveredWorks().length);
   /** every fandom among those fics, unticked unless ticked before - for "Make a list for each fandom" */
   protected readonly fandoms = computed(() => {
@@ -228,7 +241,7 @@ export class HardcoverDialog {
   protected readonly canStart = computed(
     () =>
       this.session.status() === 'signed-in' &&
-      !!this.session.account()?.allowed &&
+      (this.reset() ? !!this.session.account() : !!this.session.account()?.allowed) &&
       !!this.library.store() &&
       !this.runGoing() &&
       // made-up fics never reach a real Hardcover profile
@@ -316,7 +329,7 @@ export class HardcoverDialog {
     this.stage.set('running');
     this.state.busy.set(true);
     this.progress.set({ percent: null, caption: 'Starting...' });
-    const options = {
+    const options = this.reset() ? { resetHistory: true, workIds: this.workIds() } : {
       ...this.options(),
       workIds: this.workIds(),
       skipFandoms: fandomsLeftOut(this.coveredWorks(), this.options().listFandoms),
@@ -329,7 +342,7 @@ export class HardcoverDialog {
     const background = this.background() && !this.backgroundBlocked();
     const logLines = savedRunLogLines();
     const trimLogs = savedTrimOldRunLogs();
-    this.visit.note(`Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : options.scope}${background ? ', in the background' : ''})`);
+    this.visit.note(this.reset() ? `Hardcover: reset started (${this.ticked()} works)` : `Hardcover: sync started (${this.workIds() ? `${this.ticked()} ticked works` : this.options().scope}${background ? ', in the background' : ''})`);
     try {
       const jobId = await this.session.lend((hardcover) =>
         this.jobs.startHardcover({

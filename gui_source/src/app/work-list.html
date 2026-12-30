@@ -449,10 +449,20 @@
           not you are signed in to Hardcover - signed out, the link is forgotten for every Hardcover
           account that synced {{ works.length === 1 ? 'it' : 'them' }}.
         </p>
+        <label class="reset-on-hardcover" style="display: flex; gap: 8px; align-items: flex-start; margin-top: 12px">
+          <input type="checkbox" name="resetOnHardcover" [checked]="resetOnHardcover()"
+            (change)="resetOnHardcover.set($any($event.target).checked)" />
+          <span>
+            Also remove my history of {{ works.length === 1 ? 'this fic' : 'these fics' }} from Hardcover
+            <span class="hint" style="display: block; margin-top: 4px; font-size: 0.9em; opacity: 0.8">Takes off your Hardcover account your status, rating and dates, journal entries, list entries,
+              tags and content warnings on {{ works.length === 1 ? 'its book' : 'their books' }}. The book itself stays.
+              You are asked once more, signed in to Hardcover, before anything is removed.</span>
+          </span>
+        </label>
       </section>
       <footer>
         <button type="button" class="button" (click)="cancelUnlink()">Cancel</button>
-        <button type="button" class="button primary" (click)="confirmUnlink()">{{ works.length === 1 ? 'Unlink it' : 'Unlink them' }}</button>
+        <button type="button" class="button primary" (click)="confirmUnlink()">{{ resetOnHardcover() ? 'Next' : works.length === 1 ? 'Unlink it' : 'Unlink them' }}</button>
       </footer>
     </div>
   </div>

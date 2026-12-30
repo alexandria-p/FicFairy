@@ -87,6 +87,8 @@ export class App {
    * ticked on the Works tab
    */
   protected readonly hardcoverFor = signal<string[] | null | undefined>(undefined);
+  /** the Hardcover window opened to reset its works on Hardcover rather than sync them */
+  protected readonly hardcoverReset = signal(false);
   /** only a copy built with FicFairy's Hardcover app, and never for a guest - the library is made up */
   protected readonly hardcoverOffered = computed(() => this.hardcover.configured() && !this.guest.active());
   protected readonly advancedOffered = computed(() => this.debugTools() || this.hardcoverOffered());
@@ -274,6 +276,7 @@ export class App {
   protected viewProgress(run: ActiveRun): void {
     // a Hardcover sync is followed in its own window - the run window knows nothing of its progress
     if ((run.action as string) === 'hardcover') {
+      this.hardcoverReset.set(false);
       this.hardcoverFor.set(null);
       return;
     }
@@ -670,7 +673,9 @@ export class App {
     // stand-in, which has no sign-in to finish (it answered 'not found')
     const fromHardcover = isHardcoverReturn(location.href);
     void guestChecked.then(() => this.hardcover.restore()).then(() => {
-      if (fromHardcover && this.hardcoverOffered()) this.hardcoverFor.set(null);
+      if (!fromHardcover || !this.hardcoverOffered()) return;
+      this.hardcoverReset.set(false);
+      this.hardcoverFor.set(null);
     });
     // which works are synced, for the Works tab: the library's sync file for the account signed
     // in, read again whenever another library is read or another account signs in
@@ -695,8 +700,11 @@ export class App {
       const works = this.jobs.hardcoverAsked();
       if (!works?.length) return;
       untracked(() => {
+        const reset = this.jobs.hardcoverReset();
         this.jobs.hardcoverAsked.set(null);
+        this.jobs.hardcoverReset.set(false);
         if (this.activeRun() || this.dialogAction() || this.hardcoverState.busy()) return;
+        this.hardcoverReset.set(reset);
         this.hardcoverFor.set(works);
       });
     });
@@ -940,6 +948,7 @@ export class App {
   protected openHardcover(): void {
     if (this.runsHeld() || !this.hardcoverOffered()) return;
     this.visit.note('Sync with Hardcover opened, from Advanced options');
+    this.hardcoverReset.set(false);
     this.hardcoverFor.set(null);
   }
   /**

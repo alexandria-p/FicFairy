@@ -289,6 +289,12 @@ def test_an_account_that_may_not_sync_ends_the_sync_before_anything_is_sent(libr
     assert not any(path.endswith('/hardcover/7.json') for path in library.files)
 
 
+def test_any_account_may_reset_its_own_entries_on_hardcover(library, monkeypatch):
+    monkeypatch.setattr(server.hardcover, 'check_account',
+                        lambda api: {'id': 7, 'username': 'reader', 'allowed': False})
+    run_one(options={'resetHistory': True, 'workIds': ['1']})
+    assert record_in(library)['status'] != runs.STATUS_FAILED
+
 def test_the_works_go_once_the_sync_ends_and_the_sign_in_stays_only_to_be_collected(library):
     job = run_one()
     assert job.hardcover_works is None

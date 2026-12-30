@@ -455,6 +455,15 @@ describe('App', () => {
     expect(tab(element, 'History')?.getAttribute('aria-current')).not.toBe('page');
   });
 
+  it('never opens the Hardcover window by itself on an ordinary load', async () => {
+    const fixture = TestBed.createComponent(App);
+    openLibrary();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-hardcover-dialog')).toBeNull();
+  });
+
   it('says nothing and holds nothing when no run is going', async () => {
     const element = await withFolder();
 
