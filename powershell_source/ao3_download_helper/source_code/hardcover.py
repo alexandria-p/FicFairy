@@ -882,14 +882,23 @@ def is_anonymous(work: dict) -> bool:
     return bool(names) and all(n == norm('Anonymous') for n in names)
 
 
-# how long to wait before asking Hardcover again to file a book it is still processing
-PROCESSING_WAITS = (5, 15, 30)
+# fewer words than this and a fic is never linked to or made into a book on Hardcover
+MIN_WORDS = 100
 
 
-def still_processing(errors: Any) -> bool:
-    """Whether Hardcover refused a change only because it has not finished making the book."""
+def is_too_short(work: dict) -> bool:
+    """Whether AO3 counts fewer than MIN_WORDS words for a fic - a fic with no count is not."""
 
-    return any('being processed' in js_string(e).lower() for e in _list(errors))
+    words = work.get('words')
+    if isinstance(words, str): words = words.replace(',', '').strip()
+    try:
+        return int(words) < MIN_WORDS
+    except (TypeError, ValueError):
+        return False
+
+
+# a new book Hardcover would not file at once is tried again before the sync ends: once per wait (seconds)
+FILING_WAITS = (10, 30, 60)
 
 
 def book_problem(dto: dict) -> str:
@@ -963,6 +972,8 @@ class HardcoverSync:
         self.made_now: set[str] = set()
         # works Hardcover timed out looking for: neither found nor known to be missing, so no book is made for them
         self.unlooked: set[str] = set()
+        # new books Hardcover would not file as Fan Fiction yet, by work: tried again before the sync ends
+        self.unfiled: dict = {}
         self._warning_category: str | None = None
         # every request Hardcover refused, in the sync's log with its status and what Hardcover said
         api.on_failure = self.report.line
@@ -1040,6 +1051,15 @@ class HardcoverSync:
                     self.result['waiting'].append({'id': w['id'], 'title': w.get('title'), 'error': 'no title on AO3 yet (unrevealed)'})
                 n = len(untitled)
                 say(f"{n} {'fic has' if n == 1 else 'fics have'} no title on AO3 yet (unrevealed) - left out until AO3 shows {'its' if n == 1 else 'their'} title.")
+            # a fic of a few words (a placeholder, a note, a drabble's stub) is not worth a book on Hardcover:
+            # never linked or made, and one linked before is left as it is
+            short = [w for w in works if is_too_short(w)]
+            if short:
+                works = [w for w in works if not is_too_short(w)]
+                for w in short:
+                    self.result['waiting'].append({'id': w['id'], 'title': w.get('title'), 'error': f'under {MIN_WORDS} words'})
+                n = len(short)
+                say(f"{n} {'fic has' if n == 1 else 'fics have'} under {MIN_WORDS} words - left out, never linked to or added as a book on Hardcover.")
             self._fill_slugs()
             payloads = {w['id']: payload_for(w, self.options) for w in works}
             for work in works:
@@ -1088,6 +1108,7 @@ class HardcoverSync:
             ready = [w for w in creation_order(todo, self.options) if w['id'] in books]
             self._sync_entries(ready, books, payloads)
             self._fill_descriptions(candidates, {w['id'] for w in todo})
+            self._file_unfiled()
             # the last chance in this sync for a new book's page address - asked only if one is missing
             self._fill_slugs()
             self.result['finished'] = True
@@ -1444,26 +1465,18 @@ class HardcoverSync:
                 # straight after - and read back, so a book that did not end up as Fan Fiction is said
                 series = self._series_for(work, authors)
                 filing_dto = {'description': description_for(work), 'book_category_id': FAN_FICTION, 'literary_type_id': filing['literary_type_id'], 'series': series if series is not None else UNDEFINED}
-                # Hardcover can still be processing a book it has just made, and refuses to change it until
-                # it is done ("This book is being processed") - so filing it is tried again after a wait
-                for wait in (*PROCESSING_WAITS, None):
-                    updated = self.api.query(
-                        f"mutation {{ update_book(id: {js_string(book['id'])}, book: {gql({'dto': filing_dto})}) "
-                        '{ errors book { book_category_id slug } } }',
-                    )
-                    if _get(updated, 'update_book', 'book', 'book_category_id') == FAN_FICTION or wait is None: break
-                    if not still_processing(_get(updated, 'update_book', 'errors')): break
-                    self.report.line(f"work {work['id']}: Hardcover is still processing its new book - filing it as Fan Fiction again in {wait} seconds")
-                    self.api._pause(wait)
+                updated = self._file_book(book['id'], filing_dto)
                 # a new book's page address may only be set once the book is: this answer is the next chance
                 later = _get(updated, 'update_book', 'book', 'slug')
                 if not js_truthy(slug) and js_truthy(later): slug = later
                 filed = _get(updated, 'update_book', 'book', 'book_category_id') == FAN_FICTION
                 if not filed:
+                    # Hardcover can still be processing a book it has just made ("This book is being
+                    # processed"): tried again before the sync ends, once the rest has had time to settle
                     why = '; '.join(js_string(e) for e in _list(_get(updated, 'update_book', 'errors')))
-                    self.result['notFiled'].append({'id': work['id'], 'title': work.get('title'), 'error': why or 'not in the Fan Fiction category'})
-                    self.report.line(f"work {work['id']}: added to Hardcover's database, but not filed as Fan Fiction yet{f' ({why})' if why else ''} - tried again on the next sync")
-                # a book not filed is left undescribed, so the next sync's check of existing books files it
+                    self.unfiled[work['id']] = {'work': work, 'book_id': book['id'], 'dto': filing_dto, 'why': why}
+                    self.report.line(f"work {work['id']}: added to Hardcover's database, but not filed as Fan Fiction yet{f' ({why})' if why else ''} - tried again before this sync ends")
+                # left undescribed until filed, so a sync that ends first files it next time
                 self._track(work['id'], {'book_id': book['id'], 'slug': slug if slug is not None else '',
                                          'created_at': iso_time(self._ms()), 'described': filed})
                 self.made_now.add(work['id'])
@@ -1474,6 +1487,36 @@ class HardcoverSync:
         except Exception as error:
             self._fail(work, f"could not add it to Hardcover's database: {_describe(error)}")
             return None
+
+    def _file_book(self, book_id: Any, dto: dict) -> Any:
+        return self.api.query(
+            f"mutation {{ update_book(id: {js_string(book_id)}, book: {gql({'dto': dto})}) "
+            '{ errors book { book_category_id slug } } }',
+        )
+
+    def _file_unfiled(self) -> None:
+        """The new books Hardcover would not file as Fan Fiction yet, tried again - up to FILING_TRIES rounds, a wait before each."""
+
+        for wait in FILING_WAITS:
+            if not self.unfiled: break
+            self._stage(f'Filing {len(self.unfiled)} new books as Fan Fiction again')
+            self.api._pause(wait)
+            for work_id in list(self.unfiled):
+                left = self.unfiled[work_id]
+                updated = self._file_book(left['book_id'], left['dto'])
+                if _get(updated, 'update_book', 'book', 'book_category_id') == FAN_FICTION:
+                    del self.unfiled[work_id]
+                    if work_id in self.file['works']: self.file['works'][work_id]['described'] = True
+                    self.report.line(f"work {work_id}: filed its new book as Fan Fiction on another try")
+                else:
+                    left['why'] = '; '.join(js_string(e) for e in _list(_get(updated, 'update_book', 'errors'))) or left['why']
+        for work_id, left in self.unfiled.items():
+            work = left['work']
+            self.result['notFiled'].append({'id': work_id, 'title': work.get('title'), 'error': left['why'] or 'not in the Fan Fiction category'})
+            why = f" ({left['why']})" if left['why'] else ''
+            self.report.line(f"work {work_id}: still not filed as Fan Fiction after {len(FILING_WAITS) + 1} tries{why} - tried again on the next sync")
+        self.unfiled.clear()
+        self._save()
 
     def _series_for(self, work: dict, authors: list) -> list[dict] | None:
         """The series a fic is part of on AO3, as Hardcover's book series: one used before, one of that name by one of its authors, or a new one."""

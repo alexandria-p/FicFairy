@@ -112,6 +112,8 @@ export class WorkList {
   protected readonly idQuery = signal('');
   private readonly idsWanted = computed(() => new Set(this.idQuery().match(/\d+/g) ?? []));
   protected readonly authorQuery = signal('');
+  /** words in the fic's summary, matched as typed, any case */
+  protected readonly summaryQuery = signal('');
   protected readonly updatedFrom = signal('');
   protected readonly updatedTo = signal('');
   protected readonly bookmarkedFrom = signal('');
@@ -180,6 +182,7 @@ export class WorkList {
         this.titleQuery().trim() ||
         this.idsWanted().size ||
         this.authorQuery().trim() ||
+        this.summaryQuery().trim() ||
         this.updatedFrom() ||
         this.updatedTo() ||
         this.bookmarkedFrom() ||
@@ -218,6 +221,7 @@ export class WorkList {
     const title = this.titleQuery().trim().toLowerCase();
     const ids = this.idsWanted();
     const author = this.authorQuery().trim().toLowerCase();
+    const summary = this.summaryQuery().trim().toLowerCase();
     const updatedFrom = this.updatedFrom();
     const updatedTo = this.updatedTo();
     const bookmarkedFrom = this.bookmarkedFrom();
@@ -265,6 +269,7 @@ export class WorkList {
       if (synced && !!this.syncedOf(work) !== (synced === 'synced')) return false;
       if (!matchesTags(work, include, exclude)) return false;
       if (title && !(work.title ?? '').toLowerCase().includes(title)) return false;
+      if (summary && !(work.summary ?? '').toLowerCase().includes(summary)) return false;
       if (author && !(work.authors ?? []).some((name) =>
         name.toLowerCase().includes(author))) return false;
 
@@ -706,6 +711,37 @@ export class WorkList {
     if (this.hardcoverHeld() || !this.tickedToSync().length) return;
     this.visit.note(`Sync with Hardcover asked for ${this.tickedToSync().length} ticked work(s)`);
     this.jobs.hardcoverAsked.set(this.tickedToSync());
+  }
+
+  /** the works asked to be unlinked from Hardcover, waiting on the warning; null while none are */
+  protected readonly confirmingUnlink = signal<Bookmark[] | null>(null);
+  protected readonly unlinkNote = signal('');
+  protected readonly tickedToUnlink = computed(() => this.selectedShown().filter((work) => !!this.syncedOf(work)));
+
+  protected askUnlink(works: Bookmark[]): void {
+    this.menuFor.set(null);
+    if (this.hardcoverHeld() || !this.library.store()) return;
+    const linked = works.filter((work) => !!this.syncedOf(work));
+    if (linked.length) this.confirmingUnlink.set(linked);
+  }
+
+  protected cancelUnlink(): void {
+    this.confirmingUnlink.set(null);
+  }
+
+  /** forgets the link in the library's sync file only - Hardcover itself is not asked anything */
+  protected async confirmUnlink(): Promise<void> {
+    const works = this.confirmingUnlink();
+    const store = this.library.store();
+    this.confirmingUnlink.set(null);
+    if (!works?.length || !store || this.hardcoverHeld()) return;
+    try {
+      const forgotten = await this.hardcover.unlink(store, works.map((work) => work.id!));
+      this.unlinkNote.set(`Unlinked ${forgotten} ${forgotten === 1 ? 'work' : 'works'} from Hardcover in FicFairy. Nothing was changed on Hardcover.`);
+      this.visit.note(`Unlinked ${forgotten} work(s) from Hardcover in FicFairy`);
+    } catch (error) {
+      this.unlinkNote.set(`Could not unlink: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   protected syncNow(work: Bookmark): void {
@@ -1151,6 +1187,7 @@ export class WorkList {
     this.titleQuery.set('');
     this.idQuery.set('');
     this.authorQuery.set('');
+    this.summaryQuery.set('');
     this.updatedFrom.set('');
     this.updatedTo.set('');
     this.bookmarkedFrom.set('');

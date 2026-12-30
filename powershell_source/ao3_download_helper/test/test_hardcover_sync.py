@@ -515,6 +515,17 @@ def test_an_unrevealed_fic_is_unlinked_from_the_blank_book_ficfairy_made_for_it_
     assert file_in(store)['works'] == {}
 
 
+def test_a_fic_under_100_words_is_never_looked_up_linked_or_made():
+    fake = FakeHardcover()
+    lines: list = []
+    result = sync(fake, MemoryStore(), lines).run([{**work('1'), 'words': 99}, {**work('2'), 'words': '1,200'}, {**work('3'), 'words': None}])
+    assert not any('Fic 1' in json.dumps(r) for r in fake.requests)
+    assert fake.inserted('insert_book') == 2
+    assert [w['id'] for w in result['waiting']] == ['1']
+    assert result['waiting'][0]['error'] == 'under 100 words'
+    assert any('under 100 words' in line for line in lines)
+
+
 def test_no_book_is_ever_made_without_a_title():
     fake = FakeHardcover()
     store = MemoryStore()
@@ -764,15 +775,18 @@ def test_a_fic_page_is_made_by_its_title_set_as_fan_fiction_with_its_description
     assert [p['id'] for p in again['notFiled']] == ['2']
 
 
-def test_a_new_book_hardcover_is_still_processing_is_filed_again_after_a_wait():
+def test_a_new_book_hardcover_is_still_processing_is_filed_again_before_the_sync_ends():
     fake = FakeHardcover()
     fake.processingFor = 2
     lines: list = []
-    made = sync(fake, MemoryStore(), lines).run([work('1')])
-    assert len([q for q in fake.mutations if 'update_book(' in q]) == 3
-    assert fake.paused == list(hardcover.PROCESSING_WAITS[:2])
+    store = MemoryStore()
+    made = sync(fake, store, lines).run([work('1'), work('2')])
+    # each new book tried once as it is made; the first two refused, then both filed in the first pass at the end
+    assert len([q for q in fake.mutations if 'update_book(' in q]) == 4
+    assert fake.paused == list(hardcover.FILING_WAITS[:1])
     assert made['notFiled'] == []
-    assert any('still processing its new book' in line for line in lines)
+    assert any('filed its new book as Fan Fiction on another try' in line for line in lines)
+    assert all(file_in(store)['works'][i]['described'] is True for i in ['1', '2'])
 
 
 def test_a_new_book_still_not_filed_after_every_wait_is_filed_on_the_next_sync():
@@ -780,6 +794,7 @@ def test_a_new_book_still_not_filed_after_every_wait_is_filed_on_the_next_sync()
     fake.processingFor = 99
     store = MemoryStore()
     made = sync(fake, store).run([work('1')])
+    assert len([q for q in fake.mutations if 'update_book(' in q]) == 1 + len(hardcover.FILING_WAITS)
     assert [p['id'] for p in made['notFiled']] == ['1']
     assert file_in(store)['works']['1']['described'] is False
     fake.processingFor = 0
