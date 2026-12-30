@@ -886,6 +886,21 @@ def is_anonymous(work: dict) -> bool:
 MIN_WORDS = 100
 
 
+PODFIC_TITLE_MARKS = ('podfic of', '[podfic]', '(podfic')
+
+
+def is_podfic(work: dict) -> bool:
+    """Whether a fic is a podfic: a tag named Podfic, of any kind, or a title saying so - any case."""
+
+    title = js_string(work.get('title') or '').lower()
+    if any(mark in title for mark in PODFIC_TITLE_MARKS): return True
+    tags = work.get('tags') if isinstance(work.get('tags'), dict) else {}
+    names = [*_list(work.get('fandoms')), *_list(work.get('warnings'))]
+    for value in tags.values():
+        names.extend(_list(value) if isinstance(value, list) else [value])
+    return any(isinstance(n, str) and n.strip().lower() == 'podfic' for n in names)
+
+
 def is_too_short(work: dict) -> bool:
     """Whether AO3 counts fewer than MIN_WORDS words for a fic - a fic with no count is not."""
 
@@ -1060,6 +1075,14 @@ class HardcoverSync:
                     self.result['waiting'].append({'id': w['id'], 'title': w.get('title'), 'error': f'under {MIN_WORDS} words'})
                 n = len(short)
                 say(f"{n} {'fic has' if n == 1 else 'fics have'} under {MIN_WORDS} words - left out, never linked to or added as a book on Hardcover.")
+            # a podfic is a recording of a fic, not a book of its own
+            podfics = [w for w in works if is_podfic(w)]
+            if podfics:
+                works = [w for w in works if not is_podfic(w)]
+                for w in podfics:
+                    self.result['waiting'].append({'id': w['id'], 'title': w.get('title'), 'error': 'a podfic'})
+                n = len(podfics)
+                say(f"{n} {'fic is a podfic' if n == 1 else 'fics are podfics'} - left out, never linked to or added as a book on Hardcover.")
             self._fill_slugs()
             payloads = {w['id']: payload_for(w, self.options) for w in works}
             for work in works:

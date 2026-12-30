@@ -515,6 +515,18 @@ def test_an_unrevealed_fic_is_unlinked_from_the_blank_book_ficfairy_made_for_it_
     assert file_in(store)['works'] == {}
 
 
+def test_a_podfic_is_never_looked_up_linked_or_made():
+    fake = FakeHardcover()
+    tagged = work('1')
+    tagged['tags'] = {**tagged['tags'], 'additional': ['PODFIC']}
+    works = [tagged, {**work('2'), 'title': 'Podfic of Fic 2'}, {**work('3'), 'title': 'Fic 3 [Podfic]'},
+             {**work('4'), 'title': 'Fic 4 (podfic)'}, {**work('5'), 'title': 'Podficcer notes'}]
+    result = sync(fake, MemoryStore()).run(works)
+    assert fake.inserted('insert_book') == 1
+    assert sorted(w['id'] for w in result['waiting']) == ['1', '2', '3', '4']
+    assert all(w['error'] == 'a podfic' for w in result['waiting'])
+
+
 def test_a_fic_under_100_words_is_never_looked_up_linked_or_made():
     fake = FakeHardcover()
     lines: list = []
