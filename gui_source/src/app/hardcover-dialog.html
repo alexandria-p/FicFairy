@@ -116,22 +116,11 @@
                 <label class="with-box date-planned">
                   <input type="checkbox" name="datePlanned" [checked]="options().datePlanned"
                     (change)="set('datePlanned', $any($event.target).checked)" />
-                  Give new books for fics still in progress a release date
+                  Give new books for fics still in progress a release date (their last update on AO3)
                 </label>
-                @if (options().datePlanned) {
-                  <label class="nested planned-date-from">
-                    Release date
-                    <select name="plannedDateFrom" (change)="set('plannedDateFrom', $any($event.target).value)">
-                      @for (from of releaseDateFrom; track from.id) {
-                        <option [value]="from.id" [selected]="options().plannedDateFrom === from.id">{{ from.label }}</option>
-                      }
-                    </select>
-                  </label>
-                }
                 <p class="hint nested">
                   Hardcover shows a book with no release date as <em>planned</em>, and leaves it out of its series' count. A
-                  finished fic is always given its last update. Date created is only known for fics read from their own AO3 page or
-                  from FicHub - any other fic is given its last update.
+                  finished fic's new book is always given its last update.
                 </p>
               }
             </fieldset>
@@ -206,21 +195,10 @@
               <input type="checkbox" name="backdateExisting" [checked]="options().backdateExisting"
                 (change)="set('backdateExisting', $any($event.target).checked)" />
               <span>Backdate synced fics already on Hardcover with no date
-                <span class="hint">Gives a book already on Hardcover that has no release date (shown as <em>planned</em>) a date
-                  from its fic - only a book whose title and authors match the fic's exactly. Each book is looked at once.
-                  Date created is only known for fics read from their own AO3 page or from FicHub - any other fic is given its
-                  last update.</span></span>
+                <span class="hint">Gives a book already on Hardcover that has no release date (shown as <em>planned</em>) its
+                  fic's last update on AO3 - only a book whose title and authors match the fic's exactly. Each book is looked at
+                  once.</span></span>
             </label>
-            @if (options().backdateExisting) {
-              <label class="recheck-books backdate-from">
-                <span>Date to use
-                  <select name="backdateFrom" (change)="set('backdateFrom', $any($event.target).value)">
-                    @for (from of releaseDateFrom; track from.id) {
-                      <option [value]="from.id" [selected]="options().backdateFrom === from.id">{{ from.label }}</option>
-                    }
-                  </select></span>
-              </label>
-            }
             <h3>The order fics are synced in</h3>
             <ol>
               <li>Every fic is looked for on Hardcover first, by its title and author.</li>

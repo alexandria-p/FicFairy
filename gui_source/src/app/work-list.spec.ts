@@ -891,6 +891,28 @@ describe('WorkList filtering by length, completion and Hardcover', () => {
     expect(shownTitles()).toEqual(['Short and done']);
   });
 
+  it('offers unlinking ticked works only when at least one of them is linked to Hardcover, counting only the linked ones', async () => {
+    Object.defineProperty(TestBed.inject(HardcoverSession), 'configured', { value: () => true });
+    const store = new MemoryStore();
+    store.files.set('hardcover/7.json', JSON.stringify({ works: { '3': { book_id: 1, syncs: [{ at: 'x' }] } } }));
+    TestBed.inject(Library).store.set(store as never);
+    await TestBed.inject(HardcoverState).load(store);
+    await listing(SIZED);
+    fixture.componentRef.setInput('selectable', true);
+    fixture.detectChanges();
+    const tick = (title: string) => {
+      const blurb = Array.from(element.querySelectorAll('.blurb')).find((b) => b.textContent!.includes(title))!;
+      blurb.querySelector<HTMLInputElement>('input.pick')!.click();
+      fixture.detectChanges();
+    };
+    // none of the ticked works is linked: no unlink offered
+    tick('Short and done');
+    expect(element.querySelector('.unlink-ticked')).toBeNull();
+    // one linked among them: offered, counting only that one
+    tick('Middling and done');
+    expect(element.querySelector('.unlink-ticked')!.textContent).toContain('Unlink 1 work from Hardcover');
+  });
+
   it('unlinks a synced work from Hardcover in the library only, after a warning, signed out too', async () => {
     Object.defineProperty(TestBed.inject(HardcoverSession), 'configured', { value: () => true });
     const store = new MemoryStore();

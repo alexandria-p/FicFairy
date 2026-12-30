@@ -253,23 +253,6 @@ _ISO_DATE = re.compile(r'(\d{4})-(\d{2})-(\d{2})', re.ASCII)
 _LISTING_DATE = re.compile(f'(\\d{{1,2}})[{JS_SPACE}]+([A-Za-z]{{3}})[a-z]*[{JS_SPACE}]+(\\d{{4}})', re.ASCII)
 
 
-# where a release date is taken from: the fic's first posting on AO3, or its last update
-RELEASE_DATE_FROM = ('updated', 'created')
-
-
-def release_date_of(work: dict, source: str) -> str:
-    """The fic's release date for Hardcover: when it was created or last updated on AO3.
-
-    Date created is filled in only where a work page or FicHub was read, so a fic without one
-    takes its last update instead - a date, rather than none.
-    """
-
-    if source == 'created':
-        created = date_stamp(work.get('date_created') or '')
-        if created: return created
-    return date_stamp(work.get('date_updated') or '')
-
-
 def date_stamp(text: Any) -> str:
     """The page's `dateStamp`: `14 Dec 2024` or `2024-12-14...` as `2024-12-14`, else ''.
 
@@ -350,14 +333,12 @@ DEFAULT_SYNC_OPTIONS: dict = {
     # an anonymous fic an earlier sync linked to someone else's book unlinked, and what the sync
     # added there taken off - asked for, one sync at a time
     'unlinkAnonymous': False,
-    # a book FicFairy makes for a fic still in progress given a release date, so Hardcover does not
-    # show it as 'planned' - the date the fic was created on AO3, or its last update
+    # a book FicFairy makes for a fic still in progress given a release date (its last update on
+    # AO3), so Hardcover does not show it as 'planned'
     'datePlanned': True,
-    'plannedDateFrom': 'updated',
-    # a book already on Hardcover with no release date, linked to a synced fic, given one - only when
-    # its title and authors are exactly the fic's, each book looked at once
+    # a book already on Hardcover with no release date, linked to a synced fic, given its last update
+    # on AO3 - only when its title and authors are exactly the fic's, each book looked at once
     'backdateExisting': False,
-    'backdateFrom': 'updated',
     # only complete works synced: works in progress left out
     'onlyComplete': False,
     'keepBookTags': False,
@@ -411,8 +392,6 @@ DEFAULT_SYNC_OPTIONS: dict = {
 _CHOICES = {
     'scope': ('recs', 'all'),
     'createOrder': CREATE_ORDERS,
-    'plannedDateFrom': RELEASE_DATE_FROM,
-    'backdateFrom': RELEASE_DATE_FROM,
     'entryPrivacy': PRIVACIES,
     'journalPrivacy': PRIVACIES,
     'listPrivacy': PRIVACIES,
@@ -1512,9 +1491,8 @@ class HardcoverSync:
                 raise HardcoverError('not every one of its authors could be found or added on Hardcover, so no book was made for it')
             filing = self._fan_fiction_filing()
             # made by title, as Hardcover's own Add book > Title does: no ISBN, the fic's title and authors
-            if is_complete(work): release = date_stamp(work.get('date_updated') or '')
-            elif js_truthy(self.options.get('datePlanned')): release = release_date_of(work, self.options.get('plannedDateFrom'))
-            else: release = ''
+            # the fic's last update on AO3 - never when FicFairy indexed it
+            release = date_stamp(work.get('date_updated') or '') if is_complete(work) or js_truthy(self.options.get('datePlanned')) else ''
             dto = {
                 'title': work.get('title'),
                 'contributions': [{'author_id': a} for a in authors],
@@ -1689,9 +1667,9 @@ class HardcoverSync:
                         dto['series'] = series
                         row['book_series'] = [{'id': x['series_id']} for x in series]
                 if dating and not js_truthy(record.get('dated')):
-                    # a book with no release date shows as 'planned' on Hardcover: dated as chosen - only a
-                    # book whose title and authors are exactly the fic's
-                    release = release_date_of(work, self.options.get('backdateFrom'))
+                    # a book with no release date shows as 'planned' on Hardcover: dated by the fic's last
+                    # update on AO3 - only a book whose title and authors are exactly the fic's
+                    release = date_stamp(work.get('date_updated') or '')
                     if js_truthy(row.get('release_date')) or not release or not exact_match(row.get('title') or '', names, work):
                         record['dated'] = True
                     else:
@@ -1742,7 +1720,7 @@ class HardcoverSync:
             given = ', '.join(w for w in [dto.get('description') and "added the fic's description",
                                           dto.get('book_category_id') and 'moved it into Fan Fiction',
                                           dto.get('series') and "added it to the fic's series",
-                                          dto.get('release_date') and f"gave it the release date {dto['release_date']}"] if w)
+                                          dto.get('release_date') and f"gave it the release date {dto['release_date']} (the fic's last update)"] if w)
             self.report.line(f"work {work['id']}: found its book already on Hardcover - it {lacked}; {given}")
             if dto.get('description'):
                 self.result['describedIds'].append(work['id'])

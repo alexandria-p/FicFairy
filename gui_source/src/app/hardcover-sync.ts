@@ -36,13 +36,6 @@ export const PRIVACY: { id: Privacy; label: string }[] = [
 
 export type CreateOrder = 'recs-rated-newest' | 'newest' | 'oldest';
 
-/** where a book's release date is taken from: when the fic was created on AO3, or last updated */
-export type ReleaseDateFrom = 'updated' | 'created';
-export const RELEASE_DATE_FROM: { id: ReleaseDateFrom; label: string }[] = [
-  { id: 'updated', label: 'Date updated' },
-  { id: 'created', label: 'Date created' },
-];
-
 export interface SyncOptions {
   /** recs only, or every fic - not asked when syncing ticked works */
   scope: 'recs' | 'all';
@@ -62,18 +55,15 @@ export interface SyncOptions {
    */
   unlinkAnonymous: boolean;
   /**
-   * a book the sync makes for a fic still in progress given a release date, so Hardcover does not
-   * show it as 'planned'. Saved; on to begin with
+   * a book the sync makes for a fic still in progress given its last update on AO3 as a release
+   * date, so Hardcover does not show it as 'planned'. Saved; on to begin with
    */
   datePlanned: boolean;
-  /** that date: when the fic was created on AO3 (its last update when not known), or last updated */
-  plannedDateFrom: ReleaseDateFrom;
   /**
    * a book already on Hardcover with no release date, whose title and authors are exactly the
-   * fic's, given one - each book looked at once. Saved; off to begin with
+   * fic's, given the fic's last update on AO3 - each book looked at once. Saved; off to begin with
    */
   backdateExisting: boolean;
-  backdateFrom: ReleaseDateFrom;
   /** only complete works are synced - works in progress left out, and their fandoms out of the fandom lists. Saved; off to begin with */
   onlyComplete: boolean;
   /**
@@ -177,9 +167,7 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   recheckBooks: false,
   unlinkAnonymous: false,
   datePlanned: true,
-  plannedDateFrom: 'updated',
   backdateExisting: false,
-  backdateFrom: 'updated',
   onlyComplete: false,
   keepBookTags: false,
   keepJournalTags: false,
@@ -453,8 +441,7 @@ export function savedSyncOptions(): SyncOptions {
     const listCollections = Array.isArray(saved.listCollections)
       ? saved.listCollections.filter((c) => !!c && typeof c.collection === 'string' && typeof c.list === 'string')
       : [];
-    const from = (v: unknown): ReleaseDateFrom => (v === 'created' ? 'created' : 'updated');
-    return { ...DEFAULT_SYNC_OPTIONS, ...saved, plannedDateFrom: from(saved.plannedDateFrom), backdateFrom: from(saved.backdateFrom), skipFandoms: [], listFandoms, listCollections, collectionListWorks: [], workIds: null };
+    return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms: [], listFandoms, listCollections, collectionListWorks: [], workIds: null };
   } catch {
     return { ...DEFAULT_SYNC_OPTIONS };
   }
