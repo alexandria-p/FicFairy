@@ -333,6 +333,11 @@ DEFAULT_SYNC_OPTIONS: dict = {
     # an anonymous fic an earlier sync linked to someone else's book unlinked, and what the sync
     # added there taken off - asked for, one sync at a time
     'unlinkAnonymous': False,
+    # a fic still in progress given a release date (its last update) on Hardcover, so it is not shown
+    # as a 'planned' book - on books FicFairy makes, and books already there that match exactly
+    'datePlanned': False,
+    # only complete works synced: works in progress left out
+    'onlyComplete': False,
     'keepBookTags': False,
     'keepJournalTags': False,
     'journalRecTag': True,
@@ -747,7 +752,8 @@ def works_to_sync(works: Iterable[dict], options: dict) -> list[dict]:
     return [w for w in works
             if js_truthy(w.get('id')) and is_work_entry(w) and not js_truthy(w.get('placeholder'))
             and not js_truthy(w.get('unindexed')) and not js_truthy(w.get('error'))
-            and ((w['id'] in ticked) if ticked is not None else (options.get('scope') == 'all' or js_truthy(w.get('bookmark_rec'))))]
+            and ((w['id'] in ticked) if ticked is not None else (options.get('scope') == 'all' or js_truthy(w.get('bookmark_rec'))))
+            and (not js_truthy(options.get('onlyComplete')) or is_complete(w))]
 
 
 def fandoms_among(works: list[dict]) -> list[dict]:
@@ -954,6 +960,15 @@ def same_book(title: str, authors: Iterable[str], work: dict) -> bool:
     theirs = [n for n in (norm(_text(a)) for a in authors) if n]
     if not mine or not theirs: return not mine and not theirs
     return any(name in mine for name in theirs)
+
+
+def exact_match(title: str, authors: Iterable[str], work: dict) -> bool:
+    """The same title and exactly the fic's authors, case and spacing aside - no more, no fewer."""
+
+    if not has_title(work) or norm(_text(title)) != norm(_text(work.get('title'))): return False
+    mine = {n for n in (norm(_text(a)) for a in _list(work.get('authors'))) if n}
+    theirs = {n for n in (norm(_text(a)) for a in authors) if n}
+    return bool(mine) and mine == theirs
 
 
 def _rows(data: Any, key: str) -> list:
@@ -1459,7 +1474,7 @@ class HardcoverSync:
                 raise HardcoverError('not every one of its authors could be found or added on Hardcover, so no book was made for it')
             filing = self._fan_fiction_filing()
             # made by title, as Hardcover's own Add book > Title does: no ISBN, the fic's title and authors
-            release = date_stamp(work.get('date_updated') or '') if is_complete(work) else ''
+            release = date_stamp(work.get('date_updated') or '') if is_complete(work) or js_truthy(self.options.get('datePlanned')) else ''
             dto = {
                 'title': work.get('title'),
                 'contributions': [{'author_id': a} for a in authors],
@@ -1586,9 +1601,11 @@ class HardcoverSync:
             known = self.file['works'].get(w['id'])
             # a fic changed since its last sync is looked at again: it may have joined a series
             return bool(known) and js_truthy(known.get('book_id')) and w['id'] not in self.made_now \
-                and (not js_truthy(known.get('described')) or w['id'] in changed or recheck)
+                and (not js_truthy(known.get('described')) or w['id'] in changed or recheck
+                     or (dating and not js_truthy(known.get('dated'))))
 
         recheck = js_truthy(self.options.get('recheckBooks'))
+        dating = js_truthy(self.options.get('datePlanned'))
 
         targets = [w for w in works if target(w)]
         if not targets: return
@@ -1602,7 +1619,8 @@ class HardcoverSync:
             for w in group:
                 if self.file['works'][w['id']]['book_id'] not in ids: ids.append(self.file['works'][w['id']]['book_id'])
             data = self.api.query(
-                'query ($ids: [Int!]) { books(where: {id: {_in: $ids}}) { id title description book_category_id contributions { author { id name } } book_series { id } } }',
+                # the release date asked for only when it is to be filled in
+                f"query ($ids: [Int!]) {{ books(where: {{id: {{_in: $ids}}}}) {{ id title description{' release_date' if dating else ''} book_category_id contributions {{ author {{ id name }} }} book_series {{ id }} }} }}",
                 {'ids': ids},
             )
             rows = {b.get('id'): b for b in _rows(data, 'books')}
@@ -1613,6 +1631,7 @@ class HardcoverSync:
                 names = [_text(_get(c, 'author', 'name')) for c in _list(row.get('contributions'))]
                 if not same_book(row.get('title') or '', names, work):
                     record['described'] = True
+                    if dating: record['dated'] = True
                     by = ', '.join(js_string(a) for a in _list(work.get('authors'))) or 'the same author'
                     self.report.line(f"work {work['id']}: its book on Hardcover is not by {by} - its description and category left alone")
                     continue
@@ -1629,6 +1648,14 @@ class HardcoverSync:
                     if series:
                         dto['series'] = series
                         row['book_series'] = [{'id': x['series_id']} for x in series]
+                if dating and not js_truthy(record.get('dated')):
+                    # a book with no release date shows as 'planned' on Hardcover: dated by the fic's last
+                    # update - only a book whose title and authors are exactly the fic's
+                    release = date_stamp(work.get('date_updated') or '')
+                    if js_truthy(row.get('release_date')) or not release or not exact_match(row.get('title') or '', names, work):
+                        record['dated'] = True
+                    else:
+                        dto['release_date'] = release
                 if not dto:
                     record['described'] = True
                     continue
@@ -1649,7 +1676,10 @@ class HardcoverSync:
         if counts['filed']:
             n = counts['filed']
             self.report.line(f"{n} {'book' if n == 1 else 'books'} already on Hardcover moved into the Fan Fiction category.")
-        if not (counts['described'] or counts['filed'] or joined):
+        if counts.get('dated'):
+            n = counts['dated']
+            self.report.line(f"{n} {'book' if n == 1 else 'books'} already on Hardcover given a release date, so no longer shown as planned.")
+        if not (counts['described'] or counts['filed'] or joined or counts.get('dated')):
             self.report.line('Every one of them was already filed as it should be - nothing changed.')
 
     def _described(self, work: dict, record: dict, dto: dict, counts: dict) -> Callable[[dict | None, str], None]:
@@ -1658,17 +1688,21 @@ class HardcoverSync:
             if why or not answer:
                 what = ', '.join(w for w in [dto.get('description') and 'a description',
                                              dto.get('book_category_id') and 'the Fan Fiction category',
-                                             dto.get('series') and 'its series'] if w)
+                                             dto.get('series') and 'its series',
+                                             dto.get('release_date') and 'a release date'] if w)
                 self.report.line(f"work {work['id']}: its book on Hardcover could not be given {what}{f' ({why})' if why else ''}")
                 return
             record['described'] = True
+            if dto.get('release_date'): record['dated'] = True
             # said per fic, so the log shows which books already on Hardcover were put right, and how
             lacked = ', '.join(w for w in [dto.get('description') and 'had no description',
                                            dto.get('book_category_id') and 'was not filed as Fan Fiction',
-                                           dto.get('series') and 'was in no series'] if w)
+                                           dto.get('series') and 'was in no series',
+                                           dto.get('release_date') and "had no release date (so Hardcover showed it as planned)"] if w)
             given = ', '.join(w for w in [dto.get('description') and "added the fic's description",
                                           dto.get('book_category_id') and 'moved it into Fan Fiction',
-                                          dto.get('series') and "added it to the fic's series"] if w)
+                                          dto.get('series') and "added it to the fic's series",
+                                          dto.get('release_date') and f"gave it the release date {dto['release_date']} (the fic's last update)"] if w)
             self.report.line(f"work {work['id']}: found its book already on Hardcover - it {lacked}; {given}")
             if dto.get('description'):
                 self.result['describedIds'].append(work['id'])
@@ -1677,6 +1711,7 @@ class HardcoverSync:
                 self.result['filedIds'].append(work['id'])
                 counts['filed'] += 1
             if dto.get('series'): self.result['seriesAddedIds'].append(work['id'])
+            if dto.get('release_date'): counts['dated'] = counts.get('dated', 0) + 1
         return done
 
     # endregion

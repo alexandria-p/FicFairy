@@ -87,6 +87,16 @@ describe('Hardcover sync, as the page sees it', () => {
     ]);
   });
 
+  it('leaves works in progress out when only complete works are asked for, and so their fandoms', () => {
+    const going = work('1', { fandoms: ['Hamlet'], chapters_published: 2, chapters_total: null });
+    const done = work('2', { fandoms: ['Good Omens'], chapters_published: 1, chapters_total: 1 });
+    const all = { ...DEFAULT_SYNC_OPTIONS, scope: 'all' as const };
+    expect(worksToSync([going, done], all).length).toBe(2);
+    const complete = worksToSync([going, done], { ...all, onlyComplete: true });
+    expect(complete).toEqual([done]);
+    expect(fandomsAmong(complete).map((f) => f.name)).toEqual(['Good Omens']);
+  });
+
   it('reads tags typed comma separated, each once', () => {
     expect(typedTags(' fluff, Fluff ,, angst')).toEqual(['fluff', 'angst']);
   });

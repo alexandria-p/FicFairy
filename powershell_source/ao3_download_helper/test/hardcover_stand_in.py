@@ -131,6 +131,7 @@ class FakeHardcover:
             return {'books': [{'id': b['id'], 'slug': b['slug'], 'title': b['title'],
                                'description': b['description'] if b.get('description') is not None else 'Already described.',
                                'book_category_id': b['category'] if b.get('category') is not None else 5,
+                               'release_date': b.get('released', '2020-01-01'),
                                'contributions': [{'author': {'id': 900 + i, 'name': name}} for i, name in enumerate(b['authors'])],
                                'book_series': [{'id': 1}] if b.get('inSeries') else []}
                               for b in self.books if b['id'] in ids]}

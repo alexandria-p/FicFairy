@@ -515,6 +515,49 @@ def test_an_unrevealed_fic_is_unlinked_from_the_blank_book_ficfairy_made_for_it_
     assert file_in(store)['works'] == {}
 
 
+def test_a_fic_in_progress_gets_no_release_date_unless_asked():
+    fake = FakeHardcover()
+    going = {**work('1'), 'chapters_total': None, 'chapters_published': 2, 'date_updated': '2026-03-04'}
+    sync(fake, MemoryStore()).run([going])
+    assert 'release_date' not in next(q for q in fake.mutations if 'insert_book(' in q)
+    fake = FakeHardcover()
+    sync(fake, MemoryStore(), datePlanned=True).run([going])
+    assert 'release_date: "2026-03-04"' in next(q for q in fake.mutations if 'insert_book(' in q)
+
+
+def test_a_book_already_on_hardcover_with_no_release_date_is_dated_only_on_an_exact_match_and_only_when_asked():
+    fake = FakeHardcover()
+    fake.books = [{'id': 1, 'slug': 'a', 'title': 'Fic 1', 'authors': ['author1'], 'released': None},
+                  {'id': 2, 'slug': 'b', 'title': 'Fic 2', 'authors': ['author2', 'someone else'], 'released': None},
+                  {'id': 3, 'slug': 'c', 'title': 'Fic 3', 'authors': ['author3']}]
+    store = MemoryStore()
+    works = [{**work(i), 'date_updated': '2026-03-04'} for i in ['1', '2', '3']]
+    sync(fake, store).run(works)
+    assert not any('release_date' in q for q in fake.mutations if 'update_book(' in q)
+    fake.requests.clear()
+    lines: list = []
+    sync(fake, store, lines, datePlanned=True).run(works)
+    dated = [q for q in fake.mutations if 'update_book(' in q and 'release_date' in q]
+    assert len(dated) == 1 and 'update_book(id: 1,' in dated[0] and 'release_date: "2026-03-04"' in dated[0]
+    assert any('so no longer shown as planned' in line for line in lines)
+    assert all(file_in(store)['works'][i]['dated'] is True for i in ['1', '2', '3'])
+    # looked at once: the next sync asks nothing more about them
+    fake.requests.clear()
+    sync(fake, store, datePlanned=True).run(works)
+    assert not any('update_book(' in q for q in fake.mutations), fake.mutations
+
+
+def test_only_complete_works_are_synced_when_asked():
+    going = {**work('1'), 'chapters_total': None, 'chapters_published': 2}
+    done = work('2')
+    assert hardcover.works_to_sync([going, done], {'scope': 'all'}) == [going, done]
+    assert hardcover.works_to_sync([going, done], {'scope': 'all', 'onlyComplete': True}) == [done]
+    fake = FakeHardcover()
+    result = sync(fake, MemoryStore(), onlyComplete=True).run([going, done])
+    assert result['considered'] == 1
+    assert fake.inserted('insert_book') == 1
+
+
 def test_a_podfic_is_never_looked_up_linked_or_made():
     fake = FakeHardcover()
     tagged = work('1')
@@ -810,8 +853,8 @@ def test_a_new_book_still_not_filed_after_every_wait_is_filed_on_the_next_sync()
     assert [p['id'] for p in made['notFiled']] == ['1']
     assert file_in(store)['works']['1']['described'] is False
     fake.processingFor = 0
-    fake.books = [{'id': file_in(store)['works']['1']['book_id'], 'slug': 'x', 'title': 'Fic 1', 'authors': ['author1']}]
-    fake.mutations.clear()
+    fake.books = [{'id': file_in(store)['works']['1']['book_id'], 'slug': 'x', 'title': 'Fic 1', 'authors': ['author1'], 'category': 1}]
+    fake.requests.clear()
     sync(fake, store).run([work('1')])
     assert any(f'book_category_id: {FAN_FICTION}' in q for q in fake.mutations if 'update_book(' in q)
 

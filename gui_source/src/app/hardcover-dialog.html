@@ -72,6 +72,10 @@
               @if (workIds()) {
                 <label><input type="radio" name="scope" value="selected" checked /> Sync selected fics ({{ ticked() }})</label>
               }
+              <label class="with-box only-complete">
+                <input type="checkbox" name="onlyComplete" [checked]="options().onlyComplete" (change)="set('onlyComplete', $any($event.target).checked)" />
+                Only include complete works
+              </label>
             </fieldset>
             <fieldset>
               <legend>Fics already on your Hardcover</legend>
@@ -175,6 +179,15 @@
                   or from an unrevealed fic to any book: your entry on that book is deleted - its
                   status, rating and dates, every journal entry and the sync's list entries - and the fic is linked to a book by
                   Anonymous instead. For this sync only.</span></span>
+            </label>
+            <label class="recheck-books date-planned">
+              <input type="checkbox" name="datePlanned" [checked]="options().datePlanned"
+                (change)="set('datePlanned', $any($event.target).checked)" />
+              <span>Give fics still in progress a release date
+                <span class="hint">Hardcover shows a book with no release date as <em>planned</em>, and leaves it out of its
+                  series' count. Tick this to give a fic still in progress its last update on AO3 as its release date - on books
+                  this sync adds, and on books already on Hardcover with no release date whose title and authors match the
+                  fic's exactly. Each book already there is looked at once.</span></span>
             </label>
             <h3>The order fics are synced in</h3>
             <ol>

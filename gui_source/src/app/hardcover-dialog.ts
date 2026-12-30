@@ -112,6 +112,10 @@ export class HardcoverDialog {
       ...(o.recheckBooks
         ? ["Every fic's book already on Hardcover is checked again for a missing description, the Fan Fiction category and its series."]
         : []),
+      ...(o.onlyComplete ? ['Only complete works are included - works in progress are left out.'] : []),
+      ...(o.datePlanned
+        ? ["Fics still in progress get a release date (their last update) on Hardcover, so they are not shown as planned - on new books, and on books already there whose title and authors match the fic's exactly."]
+        : []),
       ...(o.unlinkAnonymous
         ? ['Anonymous fics an earlier sync linked to a book by a named author, and unrevealed fics linked to any book, are unlinked, and your entry on that book - status, rating, journal entries and list entries - is deleted.']
         : []),

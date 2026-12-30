@@ -9,7 +9,7 @@
  * file per Hardcover account - never in an index entry. The helper writes it; the page only reads it.
  */
 
-import { Bookmark, isWorkEntry } from './bookmarks';
+import { Bookmark, isComplete, isWorkEntry } from './bookmarks';
 import { HARDCOVER_SITE, HardcoverAccount } from './hardcover';
 import { safeGet, safeSet } from './storage';
 
@@ -54,6 +54,14 @@ export interface SyncOptions {
    * sync added to that book taken off - for this sync only, never saved: off to begin with
    */
   unlinkAnonymous: boolean;
+  /**
+   * a fic still in progress given a release date (its last update) on Hardcover, so its book is not
+   * shown as 'planned' - on books FicFairy makes, and on books already there whose title and
+   * authors are exactly the fic's. Saved; off to begin with
+   */
+  datePlanned: boolean;
+  /** only complete works are synced - works in progress left out, and their fandoms out of the fandom lists. Saved; off to begin with */
+  onlyComplete: boolean;
   /**
    * no new tags on the book of a fic already on the profile before this sync - its tags left as
    * they were. Off to begin with
@@ -145,6 +153,8 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   onlyNew: false,
   recheckBooks: false,
   unlinkAnonymous: false,
+  datePlanned: false,
+  onlyComplete: false,
   keepBookTags: false,
   keepJournalTags: false,
   journalRecTag: true,
@@ -356,7 +366,8 @@ export function worksToSync(works: Iterable<Bookmark>, options: SyncOptions): Bo
       !work.placeholder &&
       !work.unindexed &&
       !work.error &&
-      (ticked ? ticked.has(work.id) : options.scope === 'all' || work.bookmark_rec),
+      (ticked ? ticked.has(work.id) : options.scope === 'all' || work.bookmark_rec) &&
+      (!options.onlyComplete || isComplete(work)),
   );
 }
 
