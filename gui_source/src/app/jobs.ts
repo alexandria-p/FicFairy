@@ -837,6 +837,8 @@ export class Jobs {
   readonly skinsAsked = signal<string[] | null>(null);
   /** 'Sync with Hardcover' from a listing: the works to sync, by number - the window opens on them */
   readonly hardcoverAsked = signal<string[] | null>(null);
+  /** those works are to be reset on Hardcover - everything of the reader's on their books taken off - not synced */
+  readonly hardcoverReset = signal(false);
 
   async loadConfig(): Promise<ServerConfig | null> {
     try {

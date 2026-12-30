@@ -46,6 +46,34 @@ export class HardcoverState {
     this.take(files);
   }
 
+  /**
+   * Forgets which Hardcover book each of these works is linked to, in the library's sync files -
+   * nothing is sent to Hardcover, and nothing there changes. With an account signed in in this
+   * browser, that account's file; signed out, every account's file in `hardcover/`, so a link is
+   * forgotten whoever it was synced as. The file is edited as it was written (one space a level),
+   * only the works' entries taken out. Answers how many links were forgotten.
+   */
+  async unlink(store: LibraryStore, ids: string[]): Promise<number> {
+    const account = this.session.account();
+    const paths = account
+      ? [syncFilePath(account.id)]
+      : (await store.list(SYNC_FOLDER, false)).filter((path) => /\/\d+\.json$/i.test(path));
+    let forgotten = 0;
+    for (const path of paths) {
+      const text = await store.read(path);
+      if (!text) continue;
+      const file = JSON.parse(text) as { works?: Record<string, unknown> };
+      if (!file.works || typeof file.works !== 'object') continue;
+      const here = ids.filter((id) => Object.prototype.hasOwnProperty.call(file.works, id));
+      if (!here.length) continue;
+      for (const id of here) delete file.works[id];
+      await store.write(path, new Response(JSON.stringify(file, null, 1)));
+      forgotten += here.length;
+    }
+    await this.load(store);
+    return forgotten;
+  }
+
   /** what a sync in this page just wrote, without reading the file again */
   take(files: SyncFile[]): void {
     const synced = new Map<string, WorkSync>();

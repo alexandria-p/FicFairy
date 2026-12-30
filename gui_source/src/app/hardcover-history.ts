@@ -27,6 +27,8 @@ export interface HardcoverRunInfo {
   /** books already on Hardcover moved into Fan Fiction - absent on a record from before */
   filed?: string[];
   seriesAdded?: string[];
+  /** a reset: the works whose entries were taken off Hardcover and unlinked */
+  reset?: string[];
   /** fics the sync could not sync - Hardcover refused, or a request failed */
   failures: SyncProblem[];
   waiting: SyncProblem[];

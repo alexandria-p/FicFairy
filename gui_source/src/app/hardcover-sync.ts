@@ -9,7 +9,7 @@
  * file per Hardcover account - never in an index entry. The helper writes it; the page only reads it.
  */
 
-import { Bookmark, isWorkEntry } from './bookmarks';
+import { Bookmark, isComplete, isWorkEntry } from './bookmarks';
 import { HARDCOVER_SITE, HardcoverAccount } from './hardcover';
 import { safeGet, safeSet } from './storage';
 
@@ -55,6 +55,18 @@ export interface SyncOptions {
    */
   unlinkAnonymous: boolean;
   /**
+   * a book the sync makes for a fic still in progress given its last update on AO3 as a release
+   * date, so Hardcover does not show it as 'planned'. Saved; on to begin with
+   */
+  datePlanned: boolean;
+  /**
+   * a book already on Hardcover with no release date, whose title and authors are exactly the
+   * fic's, given the fic's last update on AO3 - each book looked at once. Saved; off to begin with
+   */
+  backdateExisting: boolean;
+  /** only complete works are synced - works in progress left out, and their fandoms out of the fandom lists. Saved; off to begin with */
+  onlyComplete: boolean;
+  /**
    * no new tags on the book of a fic already on the profile before this sync - its tags left as
    * they were. Off to begin with
    */
@@ -87,6 +99,15 @@ export interface SyncOptions {
    * unticked (at the owner's request), and one ticked once stays ticked next time
    */
   listFandoms: string[];
+  /** "Import collections as lists": each collection chosen gets a list of its own. Saved; off to begin with */
+  collectionLists: boolean;
+  /** the collections chosen for a list, by their name in FicFairy, with the list's name on Hardcover - kept in this browser */
+  listCollections: CollectionList[];
+  /**
+   * what the helper is sent: for each chosen collection, its list's name and the fics in this sync
+   * the collection holds. Worked out at the start of a sync, never saved
+   */
+  collectionListWorks: { list: string; works: string[]; description: string }[];
   /**
    * whether each fic gets a reading journal entry - the bookmark comment as its text, tagged with
    * its fandoms and rec - or is only marked Read, the comment then in the entry's private notes
@@ -145,6 +166,9 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   onlyNew: false,
   recheckBooks: false,
   unlinkAnonymous: false,
+  datePlanned: true,
+  backdateExisting: false,
+  onlyComplete: false,
   keepBookTags: false,
   keepJournalTags: false,
   journalRecTag: true,
@@ -159,6 +183,9 @@ export const DEFAULT_SYNC_OPTIONS: SyncOptions = {
   fandomLists: false,
   skipFandoms: [],
   listFandoms: [],
+  collectionLists: false,
+  listCollections: [],
+  collectionListWorks: [],
   journal: true,
   journalComment: true,
   journalAo3Tags: false,
@@ -235,6 +262,8 @@ export interface SyncResult {
   ratingConflicts: SyncProblem[];
   /** fic pages made that did not end up in Hardcover's Fan Fiction category - to fix by hand */
   notFiled?: SyncProblem[];
+  /** a reset: the works taken off Hardcover and unlinked */
+  resetIds?: string[];
 }
 
 export interface SyncFile {
@@ -356,7 +385,8 @@ export function worksToSync(works: Iterable<Bookmark>, options: SyncOptions): Bo
       !work.placeholder &&
       !work.unindexed &&
       !work.error &&
-      (ticked ? ticked.has(work.id) : options.scope === 'all' || work.bookmark_rec),
+      (ticked ? ticked.has(work.id) : options.scope === 'all' || work.bookmark_rec) &&
+      (!options.onlyComplete || isComplete(work)),
   );
 }
 
@@ -410,7 +440,10 @@ export function savedSyncOptions(): SyncOptions {
     delete older.journalFicTags;
     // which fandoms were left out is worked out at each start now, from the ones ticked
     const listFandoms = Array.isArray(saved.listFandoms) ? saved.listFandoms.filter((f) => typeof f === 'string') : [];
-    return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms: [], listFandoms, workIds: null };
+    const listCollections = Array.isArray(saved.listCollections)
+      ? saved.listCollections.filter((c) => !!c && typeof c.collection === 'string' && typeof c.list === 'string')
+      : [];
+    return { ...DEFAULT_SYNC_OPTIONS, ...saved, skipFandoms: [], listFandoms, listCollections, collectionListWorks: [], workIds: null };
   } catch {
     return { ...DEFAULT_SYNC_OPTIONS };
   }
@@ -418,12 +451,41 @@ export function savedSyncOptions(): SyncOptions {
 
 export function saveSyncOptions(options: SyncOptions): void {
   // checking every book again is asked for one sync at a time
-  const { workIds: _ticked, skipFandoms: _worked, recheckBooks: _once, unlinkAnonymous: _unlink, ...kept } = options;
+  const { workIds: _ticked, skipFandoms: _worked, recheckBooks: _once, unlinkAnonymous: _unlink, collectionListWorks: _held, ...kept } = options;
+  void _held;
   void _ticked;
   void _worked;
   void _once;
   void _unlink;
   safeSet(HARDCOVER_OPTIONS_KEY, JSON.stringify(kept));
+}
+
+/** a collection chosen to be a list on Hardcover: its name in FicFairy, and the list's name */
+export interface CollectionList {
+  collection: string;
+  list: string;
+}
+
+/**
+ * For each chosen collection still in the library, its list's name and the fics in this sync it
+ * holds - what the helper is sent. A collection with none of them sends nothing.
+ */
+export function collectionListWorks(
+  works: Bookmark[],
+  chosen: CollectionList[],
+  collections: { name: string | null; work_ids: string[]; description?: string }[],
+): { list: string; works: string[]; description: string }[] {
+  const covered = new Set(works.map((w) => w.id));
+  const out: { list: string; works: string[]; description: string }[] = [];
+  for (const pick of chosen) {
+    const collection = collections.find((c) => c.name === pick.collection);
+    const list = pick.list.trim();
+    if (!collection || !list) continue;
+    const ids = [...new Set(collection.work_ids ?? [])].filter((id) => covered.has(id));
+    // the collection's own description goes on a list the sync makes for it
+    if (ids.length) out.push({ list, works: ids, description: collection.description ?? '' });
+  }
+  return out;
 }
 
 /** the fandoms among these fics not ticked for a list of their own - what the helper is sent */
@@ -436,7 +498,8 @@ export function fandomsLeftOut(works: Bookmark[], listFandoms: string[]): string
 /** whether two sets of options would start a sync the same way - the ticked works and the fandoms left out aside */
 export function sameSyncOptions(a: SyncOptions, b: SyncOptions): boolean {
   const kept = (o: SyncOptions) => {
-    const { workIds: _w, skipFandoms: _s, recheckBooks: _r, unlinkAnonymous: _u, ...rest } = o;
+    const { workIds: _w, skipFandoms: _s, recheckBooks: _r, unlinkAnonymous: _u, collectionListWorks: _c, ...rest } = o;
+    void _c;
     void _w;
     void _s;
     void _r;

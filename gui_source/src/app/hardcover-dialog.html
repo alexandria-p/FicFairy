@@ -43,7 +43,7 @@
             Signed in to Hardcover as <strong>{{ account.username || 'your account' }}</strong>
             <button type="button" class="linklike" [disabled]="stage() === 'running'" (click)="signOut()">Sign out</button>
           </p>
-          @if (!account.allowed && !checking()) {
+          @if (!account.allowed && !checking() && !reset()) {
             <div class="not-allowed" role="note">
               <p>Sync with Hardcover needs a Hardcover supporter or librarian account.</p>
               <p><a [href]="membershipUrl" target="_blank" rel="noopener">Become a Hardcover supporter</a></p>
@@ -53,7 +53,25 @@
           <p class="status">Checking your Hardcover account...</p>
         }
 
-        @if (session.account()?.allowed && stage() === 'options') {
+        @if (reset() && session.account() && stage() === 'options') {
+          <div class="reset-history" role="note">
+            <p>
+              For {{ ticked() === 1 ? 'this fic' : 'these ' + ticked() + ' fics' }}, FicFairy will take off Hardcover
+              everything of yours on {{ ticked() === 1 ? 'its book' : 'their books' }}:
+            </p>
+            <ul>
+              <li>your reading status, rating and dates - the book leaves your library</li>
+              <li>every journal entry of yours on the book</li>
+              <li>the book's entry on any of your lists</li>
+              <li>your tags on the book, content warnings included</li>
+            </ul>
+            <p>
+              Then the link in FicFairy is forgotten. <strong>This cannot be undone.</strong> The book itself stays on
+              Hardcover. A book another of your fics is still linked to keeps your entry - only the link goes.
+            </p>
+          </div>
+        }
+        @if (!reset() && session.account()?.allowed && stage() === 'options') {
           <p class="page-count">Step {{ page() }} of {{ pages }}: {{ pageTitles[page() - 1] }}</p>
           <form class="options" (submit)="$event.preventDefault(); next()">
             @switch (page()) {
@@ -72,6 +90,10 @@
               @if (workIds()) {
                 <label><input type="radio" name="scope" value="selected" checked /> Sync selected fics ({{ ticked() }})</label>
               }
+              <label class="with-box only-complete">
+                <input type="checkbox" name="onlyComplete" [checked]="options().onlyComplete" (change)="set('onlyComplete', $any($event.target).checked)" />
+                Only include complete works
+              </label>
             </fieldset>
             <fieldset>
               <legend>Fics already on your Hardcover</legend>
@@ -107,6 +129,17 @@
                   <label><input type="radio" name="createOrder" value="newest" [checked]="options().createOrder === 'newest'" (change)="setOrder('newest')" /> Newest bookmarks</label>
                   <label><input type="radio" name="createOrder" value="oldest" [checked]="options().createOrder === 'oldest'" (change)="setOrder('oldest')" /> Oldest bookmarks</label>
                 </fieldset>
+              }
+              @if (options().create) {
+                <label class="with-box date-planned">
+                  <input type="checkbox" name="datePlanned" [checked]="options().datePlanned"
+                    (change)="set('datePlanned', $any($event.target).checked)" />
+                  Give new books for fics still in progress a release date (their last update on AO3)
+                </label>
+                <p class="hint nested">
+                  Hardcover shows a book with no release date as <em>planned</em>, and leaves it out of its series' count. A
+                  finished fic's new book is always given its last update.
+                </p>
               }
             </fieldset>
               }
@@ -176,6 +209,14 @@
                   status, rating and dates, every journal entry and the sync's list entries - and the fic is linked to a book by
                   Anonymous instead. For this sync only.</span></span>
             </label>
+            <label class="recheck-books backdate-existing">
+              <input type="checkbox" name="backdateExisting" [checked]="options().backdateExisting"
+                (change)="set('backdateExisting', $any($event.target).checked)" />
+              <span>Backdate synced fics already on Hardcover with no date
+                <span class="hint">Gives a book already on Hardcover that has no release date (shown as <em>planned</em>) its
+                  fic's last update on AO3 - only a book whose title and authors match the fic's exactly. Each book is looked at
+                  once.</span></span>
+            </label>
             <h3>The order fics are synced in</h3>
             <ol>
               <li>Every fic is looked for on Hardcover first, by its title and author.</li>
@@ -231,6 +272,21 @@
             <app-progress-bar [percent]="progress().percent" [caption]="progress().caption" />
           }
           @if (result(); as r) {
+            @if (reset()) {
+              <ul class="summary">
+                <li class="reset-done">{{ r.resetIds?.length ?? 0 }} of {{ ticked() }} {{ ticked() === 1 ? 'fic' : 'fics' }} reset on Hardcover and unlinked.</li>
+                @if (r.failures.length) {
+                  <li class="failed">
+                    {{ r.failures.length }} could not be reset:
+                    <ul>
+                      @for (f of r.failures.slice(0, 5); track f.id) {
+                        <li>{{ f.title }} - {{ f.error }}</li>
+                      }
+                    </ul>
+                  </li>
+                }
+              </ul>
+            } @else {
             <ul class="summary">
               <li>
                 {{ r.made }} {{ r.made === 1 ? 'fic' : 'fics' }} added to your Hardcover library as read. {{ r.updated }} updated, {{ r.unchanged }} unchanged.
@@ -287,6 +343,7 @@
                 <li>{{ r.ratingConflicts.length }} had more than one rating tag, so no rating was sent.</li>
               }
             </ul>
+            }
           }
           <ol class="log" aria-label="What the sync did">
             @for (line of lines(); track $index) {
@@ -301,6 +358,17 @@
   <footer>
     @switch (stage()) {
       @case ('options') {
+        @if (reset()) {
+          @if (runGoing()) {
+            <span class="held">Cannot be started while an active run is in progress</span>
+          } @else if (dummy()) {
+            <span class="held">Held while debug mode shows dummy data</span>
+          }
+          <button type="button" class="button" (click)="close()">Cancel</button>
+          @if (session.account()) {
+            <button type="button" class="button primary start-reset" [disabled]="!canStart()" (click)="start()">Reset on Hardcover</button>
+          }
+        } @else {
         @if (session.account()?.allowed) {
           @if (runGoing()) {
             <span class="held">Cannot be started while an active run is in progress</span>
@@ -321,6 +389,7 @@
           } @else {
             <button type="button" class="button primary" [disabled]="!canStart()" (click)="start()">Start sync</button>
           }
+        }
         }
       }
       @case ('running') {

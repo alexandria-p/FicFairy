@@ -252,6 +252,44 @@
                   }
                 </div>
               }
+              <label class="with-box">
+                <input type="checkbox" name="collectionLists" [checked]="options().collectionLists" (change)="set('collectionLists', $any($event.target).checked)" />
+                Import collections as lists
+              </label>
+              @if (options().collectionLists) {
+                <div class="nested collection-picker">
+                  <p class="hint">
+                    Each collection chosen gets a list of its own on Hardcover, and every fic in this sync that the collection
+                    holds is added to it. The list is named after the collection to begin with - change the name here - and a list
+                    the sync makes is given the collection's description.
+                  </p>
+                  @if (chosenCollections().length) {
+                    <ul class="collection-lists">
+                      @for (pick of chosenCollections(); track pick.collection) {
+                        <li>
+                          <span class="collection-title">{{ pick.title ?? pick.collection + ' (no longer in this library)' }}</span>
+                          <input class="text" type="text" name="collectionList" [attr.aria-label]="'List name for ' + (pick.title ?? pick.collection)"
+                            [value]="pick.list" (change)="renameCollectionList(pick, $any($event.target).value)" />
+                          <button type="button" class="linklike remove-collection" (click)="removeCollection(pick.collection)">Remove</button>
+                        </li>
+                      }
+                    </ul>
+                  }
+                  @if (collectionsToAdd().length) {
+                    <div class="add-collection">
+                      <select name="collectionToAdd" aria-label="Collection to add" [value]="collectionPicked() || collectionsToAdd()[0].name"
+                        (change)="collectionPicked.set($any($event.target).value)">
+                        @for (c of collectionsToAdd(); track c.name) {
+                          <option [value]="c.name">{{ c.title }} ({{ c.count }} {{ c.count === 1 ? 'work' : 'works' }})</option>
+                        }
+                      </select>
+                      <button type="button" class="button add-collection-list" (click)="addCollection()">Add</button>
+                    </div>
+                  } @else if (!collections().length) {
+                    <p class="hint">No collections in the library open now.</p>
+                  }
+                </div>
+              }
               <p class="hint">A list that already exists on your profile is used as it is.</p>
             </fieldset>
   }

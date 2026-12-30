@@ -158,6 +158,16 @@
     </label>
 
     <label class="filter-field">
+      <span>Summary contains</span>
+      <input
+        type="search"
+        name="summaryQuery"
+        [value]="summaryQuery()"
+        (input)="summaryQuery.set($any($event.target).value)"
+      />
+    </label>
+
+    <label class="filter-field">
       <span>Updated on AO3 from</span>
       <input
         type="date"
@@ -336,6 +346,9 @@
   </div>
 }
 
+@if (unlinkNote()) {
+  <p class="hint unlink-note" role="status">{{ unlinkNote() }}</p>
+}
 @if (skinNote()) {
   <p class="hint skin-note" role="status">{{ skinNote() }}</p>
 }
@@ -412,6 +425,44 @@
       <footer>
         <button type="button" class="button" (click)="cancelHide()">Cancel</button>
         <button type="button" class="button primary" (click)="confirmHide()">{{ works.length === 1 ? 'Hide it' : 'Hide them' }}</button>
+      </footer>
+    </div>
+  </div>
+}
+
+@if (confirmingUnlink(); as works) {
+  <div class="hide-modal unlink-modal">
+    <div class="backdrop" (click)="cancelUnlink()"></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="unlink-title">
+      <header><h2 id="unlink-title">{{ works.length === 1 ? 'Unlink this fic from Hardcover?' : 'Unlink these ' + works.length + ' fics from Hardcover?' }}</h2></header>
+      <section class="body">
+        <p>
+          FicFairy will forget which Hardcover book {{ works.length === 1 ? 'this fic is' : 'these fics are' }} linked to.
+          <strong>This does not delete anything on Hardcover</strong> - the book, your status, rating,
+          journal entries, tags and list entries all stay there as they are. Remove them on Hardcover
+          if you want them gone.
+        </p>
+        <p class="hint">
+          A later sync that covers {{ works.length === 1 ? 'this fic' : 'these fics' }} looks for
+          {{ works.length === 1 ? 'its' : 'their' }} book again and links it afresh. Only the link
+          kept in your library's <code>hardcover/</code> folder is changed, so this works whether or
+          not you are signed in to Hardcover - signed out, the link is forgotten for every Hardcover
+          account that synced {{ works.length === 1 ? 'it' : 'them' }}.
+        </p>
+        <label class="reset-on-hardcover" style="display: flex; gap: 8px; align-items: flex-start; margin-top: 12px">
+          <input type="checkbox" name="resetOnHardcover" [checked]="resetOnHardcover()"
+            (change)="resetOnHardcover.set($any($event.target).checked)" />
+          <span>
+            Also remove my history of {{ works.length === 1 ? 'this fic' : 'these fics' }} from Hardcover
+            <span class="hint" style="display: block; margin-top: 4px; font-size: 0.9em; opacity: 0.8">Takes off your Hardcover account your status, rating and dates, journal entries, list entries,
+              tags and content warnings on {{ works.length === 1 ? 'its book' : 'their books' }}. The book itself stays.
+              You are asked once more, signed in to Hardcover, before anything is removed.</span>
+          </span>
+        </label>
+      </section>
+      <footer>
+        <button type="button" class="button" (click)="cancelUnlink()">Cancel</button>
+        <button type="button" class="button primary" (click)="confirmUnlink()">{{ resetOnHardcover() ? 'Next' : works.length === 1 ? 'Unlink it' : 'Unlink them' }}</button>
       </footer>
     </div>
   </div>
@@ -878,6 +929,17 @@
                     </button>
                   </li>
                 }
+                @if (syncedOf(work)) {
+                  <li role="none">
+                    <button type="button" role="menuitem" class="unlink-hardcover"
+                      [class.unavailable]="hardcoverHeld()"
+                      [attr.aria-disabled]="hardcoverHeld()"
+                      [title]="hardcoverHeldTitle()"
+                      (click)="askUnlink([work])">
+                      Unlink from Hardcover
+                    </button>
+                  </li>
+                }
                 @if (canSelect() && canMark(work)) {
                   <li role="none">
                     <button type="button" role="menuitem" [class.unavailable]="runGoing()"
@@ -1126,6 +1188,11 @@
           <button type="button" class="button hardcover-ticked" [disabled]="busy() || hardcoverHeld() || !tickedToSync().length"
             [title]="hardcoverHeldTitle() || (!tickedToSync().length ? 'Nothing ticked can be synced - only indexed works can, not series, external works or files with no index entry' : syncTickedNote())"
             (click)="syncTicked()">{{ syncTickedLabel() }}</button>
+        }
+        @if (tickedToUnlink().length) {
+          <button type="button" class="button unlink-ticked" [disabled]="busy() || hardcoverHeld()"
+            [title]="hardcoverHeldTitle()"
+            (click)="askUnlink(tickedToUnlink())">Unlink {{ tickedToUnlink().length }} {{ tickedToUnlink().length === 1 ? 'work' : 'works' }} from Hardcover</button>
         }
         @if (tickedForSkins().length) {
           <button type="button" class="button skins-ticked" [disabled]="busy() || runGoing()"

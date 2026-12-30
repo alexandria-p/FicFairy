@@ -3,6 +3,7 @@ import { Bookmark } from './bookmarks';
 import { HardcoverAccount } from './hardcover';
 import {
   DEFAULT_SYNC_OPTIONS,
+  collectionListWorks,
   bookUrl,
   fandomsAmong,
   fandomsLeftOut,
@@ -85,6 +86,27 @@ describe('Hardcover sync, as the page sees it', () => {
       { name: 'Discworld', count: 1 },
       { name: 'Hamlet', count: 1 },
     ]);
+  });
+
+  it('leaves works in progress out when only complete works are asked for, and so their fandoms', () => {
+    const going = work('1', { fandoms: ['Hamlet'], chapters_published: 2, chapters_total: null });
+    const done = work('2', { fandoms: ['Good Omens'], chapters_published: 1, chapters_total: 1 });
+    const all = { ...DEFAULT_SYNC_OPTIONS, scope: 'all' as const };
+    expect(worksToSync([going, done], all).length).toBe(2);
+    const complete = worksToSync([going, done], { ...all, onlyComplete: true });
+    expect(complete).toEqual([done]);
+    expect(fandomsAmong(complete).map((f) => f.name)).toEqual(['Good Omens']);
+  });
+
+  it('sends each collection chosen as a list with the fics in the sync it holds, and its description', () => {
+    const works = [work('1'), work('2'), work('3')];
+    const collections = [
+      { name: 'c1', work_ids: ['1', '3', '9'], description: 'About c1' },
+      { name: 'c2', work_ids: ['9'] },
+    ];
+    expect(
+      collectionListWorks(works, [{ collection: 'c1', list: ' My C1 ' }, { collection: 'c2', list: 'C2' }, { collection: 'gone', list: 'G' }], collections),
+    ).toEqual([{ list: 'My C1', works: ['1', '3'], description: 'About c1' }]);
   });
 
   it('reads tags typed comma separated, each once', () => {

@@ -417,6 +417,31 @@ describe('the Sync with Hardcover window', () => {
       return { ...w, calls, emit: (event: JobEvent) => events!(event), end: () => closeStream!() };
     }
 
+    it('resets the works asked for on Hardcover after saying what goes, for any account, sending only the reset', async () => {
+      const w = await ready();
+      w.fixture.destroy();
+      const session = TestBed.inject(HardcoverSession);
+      session.account.set({ ...ACCOUNT, allowed: false });
+      session.checkAccount = async () => ({ ...ACCOUNT, allowed: false });
+      const fixture = TestBed.createComponent(HardcoverDialog);
+      fixture.componentRef.setInput('workIds', ['1']);
+      fixture.componentRef.setInput('reset', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('h2')!.textContent).toContain('Reset 1 work on Hardcover');
+      expect(el.querySelector('.reset-history')!.textContent).toContain('cannot be undone');
+      // no sync pages, and no supporter notice: anyone may take their own entries off
+      expect(el.querySelector('.page-count')).toBeNull();
+      expect(el.querySelector('.not-allowed')).toBeNull();
+      el.querySelector<HTMLButtonElement>('footer .start-reset')!.click();
+      await fixture.whenStable();
+      expect(w.calls.sent!.options).toEqual({ resetHistory: true, workIds: ['1'] });
+      expect(w.calls.sent!.works.map((x) => x['id'])).toEqual(['1']);
+      expect(localStorage.getItem('ao3.hardcoverOptions') ?? '').not.toContain('resetHistory');
+    });
+
     it('offers unlinking anonymous fics under Advanced, off to begin with, sent for this sync and never saved', async () => {
       const w = await ready();
       const box = w.el.querySelector<HTMLInputElement>('.how-it-works input[name=unlinkAnonymous]')!;
@@ -428,6 +453,38 @@ describe('the Sync with Hardcover window', () => {
       await w.fixture.whenStable();
       expect(w.calls.sent!.options['unlinkAnonymous']).toBe(true);
       expect(localStorage.getItem('ao3.hardcoverOptions') ?? '').not.toContain('unlinkAnonymous');
+    });
+
+    it('gives new books for fics in progress a release date by default, on the first page, with no choice of date', async () => {
+      const w = await ready();
+      // ready() leaves the window on the review page: back to the first
+      for (let i = 0; i < 4; i++) {
+        [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.trim() === 'Back')!.click();
+        w.fixture.detectChanges();
+      }
+      expect(w.box('datePlanned').checked).toBe(true);
+      expect(w.box('datePlanned').parentElement!.textContent).toContain('their last update on AO3');
+      expect(w.el.querySelector('select')).toBeNull();
+      await w.goTo(5);
+      expect(w.el.querySelector('details.how-it-works input[name=datePlanned]')).toBeNull();
+      expect(w.el.querySelector('.review')!.textContent).toContain('New books for fics still in progress get a release date (its last update on AO3)');
+      [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Start sync'))!.click();
+      await w.fixture.whenStable();
+      expect(w.calls.sent!.options['datePlanned']).toBe(true);
+      expect(w.calls.sent!.options).not.toHaveProperty('plannedDateFrom');
+    });
+
+    it('offers backdating books already on Hardcover under Advanced, off to begin with', async () => {
+      const w = await ready();
+      const box = w.el.querySelector<HTMLInputElement>('.how-it-works input[name=backdateExisting]')!;
+      expect(box.checked).toBe(false);
+      box.click();
+      w.fixture.detectChanges();
+      expect(w.el.querySelector('.how-it-works select')).toBeNull();
+      expect(w.el.querySelector('.review')!.textContent).toContain("Books already on Hardcover with no release date get one (the fic's last update on AO3)");
+      [...w.el.querySelectorAll<HTMLButtonElement>('footer button')].find((b) => b.textContent?.includes('Start sync'))!.click();
+      await w.fixture.whenStable();
+      expect(w.calls.sent!.options['backdateExisting']).toBe(true);
     });
 
     it('lends the sign-in, sends the fics without their reading history, follows the sync and takes the sign-in back', async () => {

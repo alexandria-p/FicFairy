@@ -515,6 +515,99 @@ def test_an_unrevealed_fic_is_unlinked_from_the_blank_book_ficfairy_made_for_it_
     assert file_in(store)['works'] == {}
 
 
+def test_a_fic_in_progress_gets_its_last_update_as_a_release_date_unless_turned_off():
+    # the fic's own last update on AO3, never when it was created or when FicFairy indexed it
+    going = {**work('1'), 'chapters_total': None, 'chapters_published': 2, 'date_updated': '2026-03-04', 'date_created': '2025-01-02',
+             'last_indexed': '2026-12-20T10:00:00', 'indexes': [{'last_indexed': '2026-11-01T10:00:00'}]}
+
+    def released(**chosen) -> str:
+        fake = FakeHardcover()
+        sync(fake, MemoryStore(), **chosen).run([going])
+        made = next(q for q in fake.mutations if 'insert_book(' in q)
+        return made.split('release_date: "')[1].split('"')[0] if 'release_date' in made else ''
+
+    assert DEFAULT_SYNC_OPTIONS['datePlanned'] is True
+    assert released(datePlanned=False) == ''
+    assert released(datePlanned=True) == '2026-03-04'
+
+
+def test_a_book_already_on_hardcover_with_no_release_date_is_backdated_only_on_an_exact_match_and_only_when_asked():
+    fake = FakeHardcover()
+    fake.books = [{'id': 1, 'slug': 'a', 'title': 'Fic 1', 'authors': ['author1'], 'released': None},
+                  {'id': 2, 'slug': 'b', 'title': 'Fic 2', 'authors': ['author2', 'someone else'], 'released': None},
+                  {'id': 3, 'slug': 'c', 'title': 'Fic 3', 'authors': ['author3']}]
+    store = MemoryStore()
+    works = [{**work(i), 'date_updated': '2026-03-04', 'date_created': '2024-05-06', 'last_indexed': '2026-12-20T10:00:00'}
+             for i in ['1', '2', '3']]
+    # giving new books a date does not backdate books already there
+    sync(fake, store, datePlanned=True).run(works)
+    assert not any('release_date' in q for q in fake.mutations if 'update_book(' in q)
+    assert DEFAULT_SYNC_OPTIONS['backdateExisting'] is False
+    fake.requests.clear()
+    lines: list = []
+    sync(fake, store, lines, backdateExisting=True).run(works)
+    dated = [q for q in fake.mutations if 'update_book(' in q and 'release_date' in q]
+    assert len(dated) == 1 and 'update_book(id: 1,' in dated[0] and 'release_date: "2026-03-04"' in dated[0]
+    assert any('so no longer shown as planned' in line for line in lines)
+    assert all(file_in(store)['works'][i]['dated'] is True for i in ['1', '2', '3'])
+    # looked at once: the next sync asks nothing more about them
+    fake.requests.clear()
+    sync(fake, store, backdateExisting=True).run(works)
+    assert not any('update_book(' in q for q in fake.mutations), fake.mutations
+
+
+def test_a_collection_chosen_as_a_list_gets_its_fics_and_its_description_on_a_new_list():
+    fake = FakeHardcover()
+    chosen = [{'list': 'Spooky', 'works': ['1'], 'description': '<p>All things <b>spooky</b>.</p>'}]
+    sync(fake, MemoryStore(), collectionLists=True, collectionListWorks=chosen).run([work('1'), work('2')])
+    made = [q for q in fake.mutations if 'insert_list(' in q and 'name: "Spooky"' in q]
+    assert len(made) == 1 and 'description: "All things spooky."' in made[0]
+    assert fake.inserted('insert_list_book') == 3  # both on the Fanfiction list, the first on Spooky too
+    # turned off, the collection makes no list
+    fake = FakeHardcover()
+    sync(fake, MemoryStore(), collectionLists=False, collectionListWorks=chosen).run([work('1')])
+    assert not any('Spooky' in q for q in fake.mutations)
+
+
+def test_a_damaged_collection_list_is_read_as_none():
+    read = hardcover.read_options({'collectionListWorks': [{'list': ' ', 'works': []}, {'list': 'A', 'works': ['1', 2]}, 'x']})
+    assert read['collectionListWorks'] == [{'list': 'A', 'works': ['1'], 'description': ''}]
+
+
+def test_only_complete_works_are_synced_when_asked():
+    going = {**work('1'), 'chapters_total': None, 'chapters_published': 2}
+    done = work('2')
+    assert hardcover.works_to_sync([going, done], {'scope': 'all'}) == [going, done]
+    assert hardcover.works_to_sync([going, done], {'scope': 'all', 'onlyComplete': True}) == [done]
+    fake = FakeHardcover()
+    result = sync(fake, MemoryStore(), onlyComplete=True).run([going, done])
+    assert result['considered'] == 1
+    assert fake.inserted('insert_book') == 1
+
+
+def test_a_podfic_is_never_looked_up_linked_or_made():
+    fake = FakeHardcover()
+    tagged = work('1')
+    tagged['tags'] = {**tagged['tags'], 'additional': ['PODFIC']}
+    works = [tagged, {**work('2'), 'title': 'Podfic of Fic 2'}, {**work('3'), 'title': 'Fic 3 [Podfic]'},
+             {**work('4'), 'title': 'Fic 4 (podfic)'}, {**work('5'), 'title': 'Podficcer notes'}]
+    result = sync(fake, MemoryStore()).run(works)
+    assert fake.inserted('insert_book') == 1
+    assert sorted(w['id'] for w in result['waiting']) == ['1', '2', '3', '4']
+    assert all(w['error'] == 'a podfic' for w in result['waiting'])
+
+
+def test_a_fic_under_100_words_is_never_looked_up_linked_or_made():
+    fake = FakeHardcover()
+    lines: list = []
+    result = sync(fake, MemoryStore(), lines).run([{**work('1'), 'words': 99}, {**work('2'), 'words': '1,200'}, {**work('3'), 'words': None}])
+    assert not any('Fic 1' in json.dumps(r) for r in fake.requests)
+    assert fake.inserted('insert_book') == 2
+    assert [w['id'] for w in result['waiting']] == ['1']
+    assert result['waiting'][0]['error'] == 'under 100 words'
+    assert any('under 100 words' in line for line in lines)
+
+
 def test_no_book_is_ever_made_without_a_title():
     fake = FakeHardcover()
     store = MemoryStore()
@@ -762,6 +855,42 @@ def test_a_fic_page_is_made_by_its_title_set_as_fan_fiction_with_its_description
     fake.categoryAfterUpdate = 1
     again = sync(fake, MemoryStore()).run([work('2')])
     assert [p['id'] for p in again['notFiled']] == ['2']
+
+
+def test_a_new_book_hardcover_is_still_processing_is_filed_again_before_the_sync_ends():
+    fake = FakeHardcover()
+    fake.processingFor = 2
+    lines: list = []
+    store = MemoryStore()
+    made = sync(fake, store, lines).run([work('1'), work('2')])
+    # each new book tried once as it is made; the first two refused, then both filed in the first pass at the end
+    assert len([q for q in fake.mutations if 'update_book(' in q]) == 4
+    assert fake.paused == list(hardcover.FILING_WAITS[:1])
+    assert made['notFiled'] == []
+    assert any('filed its new book as Fan Fiction on another try' in line for line in lines)
+    assert all(file_in(store)['works'][i]['described'] is True for i in ['1', '2'])
+
+
+def test_a_new_book_still_not_filed_after_every_wait_is_filed_on_the_next_sync():
+    fake = FakeHardcover()
+    fake.processingFor = 99
+    store = MemoryStore()
+    made = sync(fake, store).run([work('1')])
+    assert len([q for q in fake.mutations if 'update_book(' in q]) == 1 + len(hardcover.FILING_WAITS)
+    assert [p['id'] for p in made['notFiled']] == ['1']
+    assert file_in(store)['works']['1']['described'] is False
+    fake.processingFor = 0
+    fake.books = [{'id': file_in(store)['works']['1']['book_id'], 'slug': 'x', 'title': 'Fic 1', 'authors': ['author1'], 'category': 1}]
+    fake.requests.clear()
+    sync(fake, store).run([work('1')])
+    assert any(f'book_category_id: {FAN_FICTION}' in q for q in fake.mutations if 'update_book(' in q)
+
+
+def test_a_book_is_checked_as_it_would_be_sent_and_never_sent_without_a_title_or_author():
+    assert hardcover.book_problem({'title': ' ', 'contributions': [{'author_id': 1}]}) == 'it has no title'
+    assert hardcover.book_problem({'title': 'A', 'contributions': []}) == 'it has no author'
+    assert hardcover.book_problem({'title': 'A', 'contributions': [{'author_id': None}]}) == 'it has no author'
+    assert hardcover.book_problem({'title': 'A', 'contributions': [{'author_id': 3}]}) == ''
 
 # endregion
 
@@ -1215,3 +1344,59 @@ def test_the_defaults_are_the_owners():
     assert (d['journalAo3Tags'], d['useEntryTag'], d['keepJournalTags']) == (False, False, False)
     # lists: synced fics on one, recs and fandoms not, new ones seen by you alone
     assert (d['useMainList'], d['useRecList'], d['fandomLists'], d['listPrivacy']) == (True, False, False, 3)
+
+
+# region resetting a fic on Hardcover
+
+def test_resetting_takes_everything_of_the_readers_off_the_book_and_forgets_the_link_and_syncs_nothing():
+    fake = FakeHardcover()
+    store = MemoryStore()
+    path = hardcover.sync_file_path(ACCOUNT['id'])
+    store.files[path] = json.dumps({'works': {
+        '1': {'book_id': 501, 'list_books': {'Fanfiction': 71}},
+        '2': {'book_id': 502},
+        '3': {'book_id': 503},
+    }})
+    fake.userBooks = [{'id': 11, 'book_id': 501}, {'id': 12, 'book_id': 503}]
+    fake.journalEntries = [{'id': 21, 'book_id': 501, 'event': 'note'}, {'id': 22, 'book_id': 501, 'event': 'read'}]
+    fake.listBooks = [{'id': 72, 'list_id': 9, 'book_id': 501}]
+    fake.taggings = [{'taggable_id': 501, 'spoiler': False, 'tag': {'tag': 'fluff', 'tag_category': {'category': 'Tag'}}}]
+    lines: list = []
+    result = sync(fake, store, lines, resetHistory=True, workIds=['1', '4']).run([work('1'), work('2'), work('3'), work('4')])
+
+    sent = [q for q in fake.mutations]
+    assert any('delete_user_book(id: 11)' in q for q in sent)
+    assert any('delete_reading_journal(id: 21)' in q for q in sent) and any('delete_reading_journal(id: 22)' in q for q in sent)
+    assert any('delete_list_book(id: 72)' in q for q in sent) and any('delete_list_book(id: 71)' in q for q in sent)
+    assert any('upsert_tags(id: 501, type: "Book", tags: [])' in q for q in sent)
+    # the other fics' books are never touched, and nothing is synced or made
+    assert not any('delete_user_book(id: 12)' in q for q in sent)
+    assert not any('insert_' in q or 'update_book' in q or 'insert_user_book' in q for q in sent)
+    assert sorted(file_in(store)['works']) == ['2', '3']
+    assert result['resetIds'] == ['1']
+    assert any('work 4: not linked to Hardcover' in line for line in lines)
+    assert hardcover.run_info('reader', result, 0)['reset'] == ['1']
+
+
+def test_a_book_another_fic_is_still_linked_to_is_only_unlinked_when_reset():
+    fake = FakeHardcover()
+    store = MemoryStore()
+    store.files[hardcover.sync_file_path(ACCOUNT['id'])] = json.dumps({'works': {'1': {'book_id': 501}, '2': {'book_id': 501}}})
+    fake.userBooks = [{'id': 11, 'book_id': 501}]
+    sync(fake, store, resetHistory=True, workIds=['1']).run([work('1'), work('2')])
+    assert not any('delete_' in q or 'upsert_tags' in q for q in fake.mutations)
+    assert sorted(file_in(store)['works']) == ['2']
+
+
+def test_a_reset_hardcover_will_not_take_keeps_the_link_and_is_a_failure():
+    fake = FakeHardcover()
+    fake.deletesIgnored = True
+    store = MemoryStore()
+    store.files[hardcover.sync_file_path(ACCOUNT['id'])] = json.dumps({'works': {'1': {'book_id': 501}}})
+    fake.userBooks = [{'id': 11, 'book_id': 501}]
+    result = sync(fake, store, resetHistory=True, workIds=['1']).run([work('1')])
+    assert '1' in file_in(store)['works']
+    assert result['failures'] and 'still on your profile' in result['failures'][0]['error']
+    assert hardcover.sync_status(result) == 'partial'
+
+# endregion

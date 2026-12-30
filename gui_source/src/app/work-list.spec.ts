@@ -881,4 +881,87 @@ describe('WorkList filtering by length, completion and Hardcover', () => {
     }
     expect(offeredCount).toBe(1);
   });
+
+  it('narrows to works whose summary holds the words typed, any case', async () => {
+    await listing([
+      { ...SIZED[0], summary: 'A slow burn at the Winter Games.' },
+      { ...SIZED[1], summary: 'Hockey and feelings.' },
+    ] as Bookmark[]);
+    await type('summaryQuery', 'WINTER games');
+    expect(shownTitles()).toEqual(['Short and done']);
+  });
+
+  it('offers unlinking ticked works only when at least one of them is linked to Hardcover, counting only the linked ones', async () => {
+    Object.defineProperty(TestBed.inject(HardcoverSession), 'configured', { value: () => true });
+    const store = new MemoryStore();
+    store.files.set('hardcover/7.json', JSON.stringify({ works: { '3': { book_id: 1, syncs: [{ at: 'x' }] } } }));
+    TestBed.inject(Library).store.set(store as never);
+    await TestBed.inject(HardcoverState).load(store);
+    await listing(SIZED);
+    fixture.componentRef.setInput('selectable', true);
+    fixture.detectChanges();
+    const tick = (title: string) => {
+      const blurb = Array.from(element.querySelectorAll('.blurb')).find((b) => b.textContent!.includes(title))!;
+      blurb.querySelector<HTMLInputElement>('input.pick')!.click();
+      fixture.detectChanges();
+    };
+    // none of the ticked works is linked: no unlink offered
+    tick('Short and done');
+    expect(element.querySelector('.unlink-ticked')).toBeNull();
+    // one linked among them: offered, counting only that one
+    tick('Middling and done');
+    expect(element.querySelector('.unlink-ticked')!.textContent).toContain('Unlink 1 work from Hardcover');
+  });
+
+  it('hands the works to the Hardcover window to reset when asked to remove their history there too', async () => {
+    Object.defineProperty(TestBed.inject(HardcoverSession), 'configured', { value: () => true });
+    const store = new MemoryStore();
+    store.files.set('hardcover/7.json', JSON.stringify({ works: { '3': { book_id: 1, syncs: [{ at: 'x' }] } } }));
+    TestBed.inject(Library).store.set(store as never);
+    await TestBed.inject(HardcoverState).load(store);
+    await listing(SIZED);
+    const blurb = Array.from(element.querySelectorAll('.blurb')).find((b) => b.textContent!.includes('Middling and done'))!;
+    blurb.querySelector<HTMLButtonElement>('.entry-menu-toggle')!.click();
+    fixture.detectChanges();
+    blurb.querySelector<HTMLButtonElement>('.unlink-hardcover')!.click();
+    fixture.detectChanges();
+    const modal = element.querySelector('.unlink-modal')!;
+    const box = modal.querySelector<HTMLInputElement>('input[name=resetOnHardcover]')!;
+    expect(box.checked).toBe(false);
+    box.click();
+    fixture.detectChanges();
+    expect(modal.querySelector('footer .primary')!.textContent).toContain('Next');
+    modal.querySelector<HTMLButtonElement>('footer .primary')!.click();
+    await fixture.whenStable();
+    const jobs = TestBed.inject(Jobs);
+    expect(jobs.hardcoverAsked()).toEqual(['3']);
+    expect(jobs.hardcoverReset()).toBe(true);
+    // nothing forgotten in the page: the helper unlinks once Hardcover has taken the entries off
+    expect(JSON.parse(store.files.get('hardcover/7.json')!).works['3']).toBeTruthy();
+  });
+
+  it('unlinks a synced work from Hardcover in the library only, after a warning, signed out too', async () => {
+    Object.defineProperty(TestBed.inject(HardcoverSession), 'configured', { value: () => true });
+    const store = new MemoryStore();
+    store.files.set('hardcover/7.json', JSON.stringify({ works: { '3': { book_id: 1, syncs: [{ at: 'x' }] }, '1': { book_id: 2, syncs: [{ at: 'x' }] } } }));
+    store.files.set('hardcover/8.json', JSON.stringify({ works: { '3': { book_id: 1, syncs: [{ at: 'x' }] } } }));
+    TestBed.inject(Library).store.set(store as never);
+    const state = TestBed.inject(HardcoverState);
+    await state.load(store);
+    await listing(SIZED);
+    const blurb = Array.from(element.querySelectorAll('.blurb')).find((b) => b.textContent!.includes('Middling and done'))!;
+    blurb.querySelector<HTMLButtonElement>('.entry-menu-toggle')!.click();
+    fixture.detectChanges();
+    blurb.querySelector<HTMLButtonElement>('.unlink-hardcover')!.click();
+    fixture.detectChanges();
+    const modal = element.querySelector('.unlink-modal')!;
+    expect(modal.textContent).toContain('does not delete anything on Hardcover');
+    modal.querySelector<HTMLButtonElement>('footer .primary')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(JSON.parse(store.files.get('hardcover/7.json')!).works).toEqual({ '1': { book_id: 2, syncs: [{ at: 'x' }] } });
+    expect(JSON.parse(store.files.get('hardcover/8.json')!).works).toEqual({});
+    expect(state.synced().has('3')).toBe(false);
+    expect(element.querySelector('.unlink-note')!.textContent).toContain('Nothing was changed on Hardcover');
+  });
 });
